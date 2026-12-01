@@ -63,6 +63,8 @@ public class DataSyncDialog extends BaseDialog {
     private JComboBox<String> cmbSrcMySQL, cmbTgtGaussM2G;
     private JTextArea taTableMapsM2G;
     private JRadioButton rbOverwriteM2G, rbAppendM2G;
+    private DefaultListModel<String> syncTableModel;
+    private JList<String> syncTableList;
 
     // Tab3: GaussDB → Oracle
     private JComboBox<String> cmbSrcGauss, cmbTgtOra;
@@ -115,6 +117,7 @@ public class DataSyncDialog extends BaseDialog {
         mainContentPanel.add(splitPane, BorderLayout.CENTER);
 
         refreshAllCombos();
+        loadSyncTables();
     }
 
     private JPanel createHeader() {
@@ -382,8 +385,14 @@ public class DataSyncDialog extends BaseDialog {
         sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         // 期望高度 260px：真实高度由 GridBagLayout 按可用空间分配，这里只影响理想值，
         // 过大的 preferred 会让压缩缺口变大，导致 mapCard 被挤压得更狠
-        sp.setPreferredSize(new Dimension(920, 260));
-        mapCard.add(sp, BorderLayout.CENTER);
+        sp.setPreferredSize(new Dimension(620, 260));
+
+        // 右侧：日常同步表清单（持久化在 conf/sync/，可增删、可一键载入映射）
+        JPanel mapBody = new JPanel(new BorderLayout(12, 0));
+        mapBody.setOpaque(false);
+        mapBody.add(sp, BorderLayout.CENTER);
+        mapBody.add(buildSyncTablePanel(), BorderLayout.EAST);
+        mapCard.add(mapBody, BorderLayout.CENTER);
 
         panel.add(mapCard, gbc);
 
@@ -441,6 +450,161 @@ public class DataSyncDialog extends BaseDialog {
         panel.add(btnPanel, gbc);
 
         return panel;
+    }
+
+    // ---------- 日常同步表清单 ----------
+    private JPanel buildSyncTablePanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, 6));
+        panel.setOpaque(false);
+        panel.setPreferredSize(new Dimension(300, 0));
+
+        JPanel head = new JPanel();
+        head.setOpaque(false);
+        head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
+        JLabel title = SvgIconUtils.labelWithFont("table", "日常同步表清单", FONT_BOLD, TEXT);
+        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel hint = label("保存于 conf/sync/（可编辑）", FONT_SMALL, TEXT_SEC);
+        hint.setToolTipText("conf/sync/mysql_to_gaussdb_tables.json");
+        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
+        head.add(title);
+        head.add(Box.createVerticalStrut(2));
+        head.add(hint);
+        panel.add(head, BorderLayout.NORTH);
+
+        syncTableModel = new DefaultListModel<>();
+        syncTableList = new JList<>(syncTableModel);
+        syncTableList.setFont(FONT_FIELD);
+        syncTableList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+        syncTableList.setBackground(Color.WHITE);
+        syncTableList.setBorder(new EmptyBorder(4, 6, 4, 6));
+        syncTableList.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) loadSyncTablesToMapping();
+            }
+        });
+        JScrollPane listScroll = new JScrollPane(syncTableList);
+        listScroll.setBorder(new LineBorder(BORDER, 1, true));
+        listScroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
+        panel.add(listScroll, BorderLayout.CENTER);
+
+        JPanel btnPanel = new JPanel(new GridLayout(2, 2, 6, 6));
+        btnPanel.setOpaque(false);
+        JButton btnAdd = compactOutline("新增");
+        btnAdd.addActionListener(e -> addSyncTable());
+        JButton btnDel = compactOutline("删除");
+        btnDel.addActionListener(e -> removeSyncTables());
+        JButton btnSaveMap = compactOutline("映射存为清单");
+        btnSaveMap.addActionListener(e -> saveMappingAsSyncTables());
+        JButton btnLoad = compactOutline("载入映射");
+        btnLoad.addActionListener(e -> loadSyncTablesToMapping());
+        btnPanel.add(btnAdd);
+        btnPanel.add(btnDel);
+        btnPanel.add(btnSaveMap);
+        btnPanel.add(btnLoad);
+        panel.add(btnPanel, BorderLayout.SOUTH);
+
+        return panel;
+    }
+
+    private JButton compactOutline(String text) {
+        JButton b = btnOutline(text);
+        b.setFont(FONT_SMALL);
+        b.setBorder(new CompoundBorder(
+                new LineBorder(PRIMARY, 1, true),
+                new EmptyBorder(4, 8, 4, 8)
+        ));
+        return b;
+    }
+
+    /** 读取日常清单；表映射为空时默认带上清单内容（首次即 3 张核心表）。 */
+    private void loadSyncTables() {
+        if (syncTableModel == null || taTableMapsM2G == null) return;
+        List<String> tables = SyncTableStore.load();
+        syncTableModel.clear();
+        for (String t : tables) syncTableModel.addElement(t);
+        if (taTableMapsM2G.getText().trim().isEmpty() && !tables.isEmpty()) {
+            taTableMapsM2G.setText(String.join(", ", tables));
+        }
+    }
+
+    private void addSyncTable() {
+        String input = JOptionPane.showInputDialog(this,
+                "输入要加入日常清单的表名（多个用逗号分隔，支持 OLD:NEW）：",
+                "新增同步表", JOptionPane.PLAIN_MESSAGE);
+        if (input == null || input.trim().isEmpty()) return;
+        int added = addTablesFromText(input);
+        if (added == 0) {
+            warn("没有新增的表（可能已存在）");
+            return;
+        }
+        persistSyncTables();
+    }
+
+    private int addTablesFromText(String text) {
+        int added = 0;
+        for (String part : text.split("[,\\n\\r]+")) {
+            String t = part.trim();
+            if (t.isEmpty() || containsSyncTable(t)) continue;
+            syncTableModel.addElement(t);
+            added++;
+        }
+        return added;
+    }
+
+    private boolean containsSyncTable(String table) {
+        for (int i = 0; i < syncTableModel.size(); i++) {
+            if (syncTableModel.get(i).equalsIgnoreCase(table)) return true;
+        }
+        return false;
+    }
+
+    private void removeSyncTables() {
+        int[] indices = syncTableList.getSelectedIndices();
+        if (indices.length == 0) {
+            warn("请先在清单中选择要删除的表");
+            return;
+        }
+        // 从后往前删，避免索引错位
+        for (int i = indices.length - 1; i >= 0; i--) {
+            syncTableModel.remove(indices[i]);
+        }
+        persistSyncTables();
+    }
+
+    /** 把当前表映射输入框的内容去重后保存为日常清单。 */
+    private void saveMappingAsSyncTables() {
+        String text = taTableMapsM2G.getText().trim();
+        if (text.isEmpty()) {
+            warn("表映射为空，无法保存为清单");
+            return;
+        }
+        List<String> tables = new ArrayList<>();
+        for (String part : text.split("[,\\n\\r]+")) {
+            String t = part.trim();
+            if (!t.isEmpty() && tables.stream().noneMatch(x -> x.equalsIgnoreCase(t))) {
+                tables.add(t);
+            }
+        }
+        syncTableModel.clear();
+        for (String t : tables) syncTableModel.addElement(t);
+        persistSyncTables();
+    }
+
+    private void loadSyncTablesToMapping() {
+        if (syncTableModel.isEmpty()) {
+            warn("日常同步表清单为空，请先新增");
+            return;
+        }
+        List<String> tables = Collections.list(syncTableModel.elements());
+        taTableMapsM2G.setText(String.join(",\n", tables));
+    }
+
+    private void persistSyncTables() {
+        List<String> tables = Collections.list(syncTableModel.elements());
+        if (!SyncTableStore.save(tables)) {
+            warn("保存同步表清单失败，请检查 conf/sync 目录写权限");
+        }
     }
 
     // ---------- Tab3: GaussDB → Oracle ----------
@@ -1145,5 +1309,6 @@ public class DataSyncDialog extends BaseDialog {
     @Override
     public void refresh() {
         refreshAllCombos();
+        loadSyncTables();
     }
 }
