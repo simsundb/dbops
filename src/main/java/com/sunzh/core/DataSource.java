@@ -4,16 +4,16 @@ import com.sunzh.utils.CryptoUtils;
 
 /**
  * 数据源实体类
- * 支持 Oracle 和 GaussDB 两种数据库类型
+ * 支持 Oracle、GaussDB、MySQL 三种数据库类型
  * 密码使用 Base64 加密存储
  */
 public class DataSource {
     private String name;
-    private String type;        // "ORACLE" 或 "GAUSSDB"
+    private String type;        // "ORACLE" / "GAUSSDB" / "MYSQL"
     private String host;
     private int port;
-    private String database;    // GaussDB 专用
-    private String schema;      // GaussDB 专用
+    private String database;    // GaussDB / MySQL 专用
+    private String schema;      // GaussDB 专用（MySQL 的 schema 等同于 database，不使用该字段）
     private String user;
     private String password;    // Base64 加密存储
     private String serviceName; // Oracle 专用
@@ -23,7 +23,7 @@ public class DataSource {
 
     public DataSource() {}
 
-    // ---- GaussDB 构造方法 ----
+    // ---- GaussDB / MySQL 构造方法（database + schema，MySQL 传 schema=null） ----
     public DataSource(String name, String type, String host, int port, String database,
                       String schema, String user, String password) {
         this.name = name;
@@ -96,6 +96,7 @@ public class DataSource {
     /**
      * 根据类型动态构建 JDBC URL
      * Oracle：根据 useServiceName 决定使用斜杠（Service Name）还是冒号（SID）
+     * MySQL ：database 字段即库名，无需 schema
      */
     public String buildUrl() {
         if ("ORACLE".equalsIgnoreCase(type)) {
@@ -107,6 +108,16 @@ public class DataSource {
                 // SID 格式：jdbc:oracle:thin:@host:port:serviceName（即 SID）
                 return "jdbc:oracle:thin:@" + host + ":" + port + ":" + serviceName;
             }
+        } else if ("MYSQL".equalsIgnoreCase(type)) {
+            if (database == null || database.trim().isEmpty()) return "";
+            // useSSL=false / allowPublicKeyRetrieval=true：MySQL 8 默认 caching_sha2_password，
+            // 非 SSL 连接需要取公钥，否则认证失败。
+            // serverTimezone 显式指定，避免服务端时区未设置时驱动直接报错。
+            // zeroDateTimeBehavior=convertToNull：MySQL 的 '0000-00-00' 无法映射成 GaussDB timestamp。
+            return "jdbc:mysql://" + host + ":" + port + "/" + database
+                    + "?useUnicode=true&characterEncoding=UTF-8&useSSL=false"
+                    + "&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"
+                    + "&zeroDateTimeBehavior=convertToNull&connectTimeout=10000";
         } else if ("GAUSSDB".equalsIgnoreCase(type)) {
             if (database == null || database.trim().isEmpty()) return "";
             StringBuilder sb = new StringBuilder("jdbc:gaussdb://").append(host).append(":").append(port).append("/").append(database);

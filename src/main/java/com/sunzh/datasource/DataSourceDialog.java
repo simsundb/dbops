@@ -38,6 +38,10 @@ public class DataSourceDialog extends BaseDialog {
     private JLabel lblService, lblDatabase, lblSchema;
     private JLabel lblConnType;             // 新增
 
+    private static final String PORT_ORACLE  = "1521";
+    private static final String PORT_GAUSSDB = "8000";
+    private static final String PORT_MYSQL   = "3306";
+
     private static final int LABEL_WIDTH = 80;
     private static final int FIELD_WIDTH = 280;
     private static final int FIELD_HEIGHT = 30;
@@ -133,8 +137,14 @@ public class DataSourceDialog extends BaseDialog {
 
             if (value instanceof DataSource) {
                 DataSource ds = (DataSource) value;
-                Color iconColor = "ORACLE".equals(ds.getType()) ?
-                        new Color(200, 120, 30) : ThemeUtils.COLOR_PRIMARY;
+                Color iconColor;
+                if ("ORACLE".equalsIgnoreCase(ds.getType())) {
+                    iconColor = new Color(200, 120, 30);
+                } else if ("MYSQL".equalsIgnoreCase(ds.getType())) {
+                    iconColor = new Color(0, 117, 143);
+                } else {
+                    iconColor = ThemeUtils.COLOR_PRIMARY;
+                }
                 JLabel iconLabel = SvgIconUtils.iconLabel("database", 16, iconColor);
 
                 JPanel textPanel = new JPanel(new BorderLayout());
@@ -224,11 +234,11 @@ public class DataSourceDialog extends BaseDialog {
         formPanel.add(lblType, gbc);
 
         gbc.gridx = 1; gbc.weightx = 1;
-        cbType = new JComboBox<>(new String[]{"ORACLE", "GAUSSDB"});
+        cbType = new JComboBox<>(new String[]{"ORACLE", "GAUSSDB", "MYSQL"});
         cbType.setPreferredSize(new Dimension(FIELD_WIDTH, FIELD_HEIGHT));
         cbType.setFont(ThemeUtils.FONT_NORMAL);
         cbType.setBackground(ThemeUtils.COLOR_BG_INPUT);
-        cbType.addActionListener(e -> toggleTypeFields());
+        cbType.addActionListener(e -> onTypeChanged());
         formPanel.add(cbType, gbc);
         row++;
 
@@ -377,6 +387,10 @@ public class DataSourceDialog extends BaseDialog {
         return panel;
     }
 
+    private static String nullToEmpty(String v) {
+        return v == null ? "" : v;
+    }
+
     private CompoundBorder createInputBorder() {
         return BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(ThemeUtils.COLOR_BORDER, 1),
@@ -432,19 +446,51 @@ public class DataSourceDialog extends BaseDialog {
         return panel;
     }
 
+    /** 类型回显：JSON 里手写成小写（mysql/oracle）时也能选中下拉项。 */
+    private void selectType(String type) {
+        if (type == null) return;
+        for (int i = 0; i < cbType.getItemCount(); i++) {
+            if (type.equalsIgnoreCase(cbType.getItemAt(i))) {
+                cbType.setSelectedIndex(i);
+                return;
+            }
+        }
+    }
+
+    /** 各类型的默认端口。 */
+    private static String defaultPortOf(String type) {
+        if ("ORACLE".equals(type))  return PORT_ORACLE;
+        if ("MYSQL".equals(type))   return PORT_MYSQL;
+        return PORT_GAUSSDB;
+    }
+
+    /** 类型切换：端口仍是任一类型的默认值（或为空）时跟随切换，用户手填的端口不动。 */
+    private void onTypeChanged() {
+        String type = (String) cbType.getSelectedItem();
+        String port = tfPort.getText().trim();
+        if (port.isEmpty()
+                || PORT_ORACLE.equals(port) || PORT_GAUSSDB.equals(port) || PORT_MYSQL.equals(port)) {
+            tfPort.setText(defaultPortOf(type));
+        }
+        toggleTypeFields();
+    }
+
     private void toggleTypeFields() {
         String type = (String) cbType.getSelectedItem();
-        boolean isOracle = "ORACLE".equals(type);
+        boolean isOracle  = "ORACLE".equals(type);
+        boolean isGaussDB = "GAUSSDB".equals(type);
 
+        // Oracle 专用：服务名 + 连接类型
         lblService.setVisible(isOracle);
         tfServiceName.setVisible(isOracle);
         lblConnType.setVisible(isOracle);
         cbConnType.setVisible(isOracle);
 
+        // GaussDB / MySQL 都需要数据库；模式只对 GaussDB 有意义（MySQL 的 schema 就是 database）
         lblDatabase.setVisible(!isOracle);
         tfDatabase.setVisible(!isOracle);
-        lblSchema.setVisible(!isOracle);
-        tfSchema.setVisible(!isOracle);
+        lblSchema.setVisible(isGaussDB);
+        tfSchema.setVisible(isGaussDB);
 
         SwingUtilities.invokeLater(() -> {
             revalidate();
@@ -471,7 +517,7 @@ public class DataSourceDialog extends BaseDialog {
 
     private void displayDataSource(DataSource ds) {
         tfName.setText(ds.getName());
-        cbType.setSelectedItem(ds.getType());
+        selectType(ds.getType());
         tfHost.setText(ds.getHost());
         tfPort.setText(String.valueOf(ds.getPort()));
         tfUser.setText(ds.getUser());
@@ -485,7 +531,8 @@ public class DataSourceDialog extends BaseDialog {
         } else {
             tfServiceName.setText("");
             tfDatabase.setText(ds.getDatabase());
-            tfSchema.setText(ds.getSchema());
+            // MySQL 没有独立的 schema 概念（schema 即 database），不显示也不保存
+            tfSchema.setText("MYSQL".equals(ds.getType()) ? "" : nullToEmpty(ds.getSchema()));
         }
         toggleTypeFields();
     }
@@ -494,7 +541,7 @@ public class DataSourceDialog extends BaseDialog {
         tfName.setText("");
         cbType.setSelectedIndex(0);
         tfHost.setText("");
-        tfPort.setText("");
+        tfPort.setText(defaultPortOf((String) cbType.getSelectedItem()));
         tfServiceName.setText("");
         cbConnType.setSelectedIndex(0);
         tfDatabase.setText("");
@@ -598,13 +645,13 @@ public class DataSourceDialog extends BaseDialog {
                 dataSourceList.setSelectedIndex(listModel.size() - 1);
             }
         } else {
-            // GaussDB
+            // GaussDB / MySQL
             String database = tfDatabase.getText().trim();
             if (database.isEmpty()) {
-                JOptionPane.showMessageDialog(this, "GaussDB 请填写数据库名");
+                JOptionPane.showMessageDialog(this, ("MYSQL".equals(type) ? "MySQL" : "GaussDB") + " 请填写数据库名");
                 return;
             }
-            String schema = tfSchema.getText().trim();
+            String schema = "MYSQL".equals(type) ? "" : tfSchema.getText().trim();
             if (selected != null) {
                 selected.setName(name);
                 selected.setType(type);
@@ -682,10 +729,10 @@ public class DataSourceDialog extends BaseDialog {
         } else {
             String database = tfDatabase.getText().trim();
             if (database.isEmpty()) {
-                JOptionPane.showMessageDialog(this, "GaussDB 请填写数据库名");
+                JOptionPane.showMessageDialog(this, ("MYSQL".equals(type) ? "MySQL" : "GaussDB") + " 请填写数据库名");
                 return;
             }
-            String schema = tfSchema.getText().trim();
+            String schema = "MYSQL".equals(type) ? "" : tfSchema.getText().trim();
             temp = new DataSource(name, type, host, port, database, schema, user, pwd);
         }
 

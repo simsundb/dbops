@@ -6,7 +6,7 @@ import java.sql.SQLException;
 
 /**
  * 数据库连接管理
- * 支持 Oracle 11/19/21 和 GaussDB
+ * 支持 Oracle 11/19/21、GaussDB 和 MySQL
  */
 public class ConnectionManager {
 
@@ -15,6 +15,8 @@ public class ConnectionManager {
     private static final String ORACLE_DRIVER_OLD = "oracle.jdbc.driver.OracleDriver";
     private static final String GAUSSDB_DRIVER = "com.huawei.gaussdb.jdbc.Driver";
     private static final String OPENGAUSS_DRIVER = "org.opengauss.Driver";
+    private static final String MYSQL_DRIVER = "com.mysql.cj.jdbc.Driver";
+    private static final String MYSQL_DRIVER_OLD = "com.mysql.jdbc.Driver";
 
     /**
      * 加载合适的驱动（自动识别类型）
@@ -35,6 +37,13 @@ public class ConnectionManager {
             } catch (ClassNotFoundException e) {
                 // 尝试 openGauss 驱动
                 Class.forName(OPENGAUSS_DRIVER);
+            }
+        } else if ("MYSQL".equalsIgnoreCase(type)) {
+            try {
+                Class.forName(MYSQL_DRIVER);
+            } catch (ClassNotFoundException e) {
+                // 兼容旧版驱动类名
+                Class.forName(MYSQL_DRIVER_OLD);
             }
         } else {
             throw new ClassNotFoundException("不支持的数据库类型: " + type);

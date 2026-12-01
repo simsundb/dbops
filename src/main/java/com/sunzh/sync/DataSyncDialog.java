@@ -59,16 +59,21 @@ public class DataSyncDialog extends BaseDialog {
     private JTextArea taTableMaps;
     private JRadioButton rbOverwrite, rbAppend;
 
-    // Tab2: GaussDB → Oracle
+    // Tab2: MySQL → GaussDB
+    private JComboBox<String> cmbSrcMySQL, cmbTgtGaussM2G;
+    private JTextArea taTableMapsM2G;
+    private JRadioButton rbOverwriteM2G, rbAppendM2G;
+
+    // Tab3: GaussDB → Oracle
     private JComboBox<String> cmbSrcGauss, cmbTgtOra;
     private JTextArea taTableMapsG2O;
     private JRadioButton rbOverwriteG2O, rbAppendG2O;
 
-    // Tab3: Excel → Oracle
+    // Tab4: Excel → Oracle
     private JComboBox<String> cmbETO_Ora;
     private JTextField tfExcel1;
 
-    // Tab4: Excel → GaussDB
+    // Tab5: Excel → GaussDB
     private JComboBox<String> cmbETG_Gauss;
     private JTextField tfExcel2;
 
@@ -142,6 +147,7 @@ public class DataSyncDialog extends BaseDialog {
         tabs.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
 
         tabs.addTab("  Oracle → GaussDB", SvgIconUtils.get("transfer", 16), buildO2GPanel());
+        tabs.addTab("  MySQL → GaussDB", SvgIconUtils.get("transfer", 16), buildM2GPanel());
         tabs.addTab("  GaussDB → Oracle", SvgIconUtils.get("transfer", 16), buildG2OPanel());
         tabs.addTab("  Excel → Oracle", SvgIconUtils.get("file-spreadsheet", 16), buildExcelOraclePanel());
         tabs.addTab("  Excel → GaussDB", SvgIconUtils.get("file-spreadsheet", 16), buildExcelGaussPanel());
@@ -293,7 +299,151 @@ public class DataSyncDialog extends BaseDialog {
         return panel;
     }
 
-    // ---------- Tab2: GaussDB → Oracle ----------
+    // ---------- Tab2: MySQL → GaussDB ----------
+    private JPanel buildM2GPanel() {
+        JPanel panel = new JPanel(new GridBagLayout());
+        panel.setBackground(BG);
+        panel.setBorder(BorderFactory.createEmptyBorder(16, 20, 20, 20));
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.fill = GridBagConstraints.BOTH;
+        gbc.weightx = 1.0;
+        gbc.insets = new Insets(0, 0, 0, 0);
+
+        // ---- 行1: 数据源选择（两栏） ----
+        gbc.gridy = 0;
+        gbc.weighty = 0.2;  // 可伸缩：空间紧张时让出一部分，避免表映射行被全部压缩
+        gbc.insets = new Insets(0, 0, 8, 0);
+
+        JPanel dsRow = new JPanel(new GridBagLayout());
+        dsRow.setOpaque(false);
+        // 显式最低高度低于内容自然最小值，GridBagLayout 才能按 weighty 分摊压缩
+        dsRow.setMinimumSize(new Dimension(0, 84));
+        GridBagConstraints g = new GridBagConstraints();
+        g.fill = GridBagConstraints.BOTH;
+        g.weightx = 0.5;
+        g.weighty = 0;
+        g.gridy = 0;
+        g.insets = new Insets(0, 0, 0, 10);
+
+        cmbSrcMySQL = new JComboBox<>();
+        cmbTgtGaussM2G = new JComboBox<>();
+        styleCombo(cmbSrcMySQL);
+        styleCombo(cmbTgtGaussM2G);
+
+        g.gridx = 0;
+        g.insets = new Insets(0, 0, 0, 12);
+        dsRow.add(buildSelectorCard("源端 MySQL 数据源", cmbSrcMySQL, "MYSQL"), g);
+        g.gridx = 1;
+        g.insets = new Insets(0, 12, 0, 0);
+        dsRow.add(buildSelectorCard("目标端 GaussDB 数据源", cmbTgtGaussM2G, "GAUSSDB"), g);
+
+        panel.add(dsRow, gbc);
+
+        // ---- 行2: 表映射 ----
+        gbc.gridy = 1;
+        gbc.weighty = 1.0;  // 表映射行吸收全部可伸缩垂直空间，最大化输入框
+        gbc.insets = new Insets(0, 0, 8, 0);
+
+        JPanel mapCard = new JPanel(new BorderLayout(0, 6));
+        mapCard.setBackground(CARD);
+        mapCard.setBorder(new CompoundBorder(
+            new LineBorder(BORDER, 1, true),
+            new EmptyBorder(12, 18, 14, 18)
+        ));
+        // 最低高度兜底：日志被拖大或窗口很矮时，表映射输入框也不会塌成一条缝
+        mapCard.setMinimumSize(new Dimension(0, 135));
+
+        JPanel mapTopPanel = new JPanel();
+        mapTopPanel.setOpaque(false);
+        mapTopPanel.setLayout(new BoxLayout(mapTopPanel, BoxLayout.Y_AXIS));
+        mapTopPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel mapTitle = SvgIconUtils.labelWithFont("table", "表映射", FONT_BOLD, TEXT);
+        mapTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        mapTopPanel.add(mapTitle);
+        mapTopPanel.add(Box.createVerticalStrut(4));
+
+        JLabel hint = label("格式: TABLE1,TABLE2  或  OLD:NEW (重命名), 逗号分隔", FONT_SMALL, TEXT_SEC);
+        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
+        mapTopPanel.add(hint);
+
+        mapCard.add(mapTopPanel, BorderLayout.NORTH);
+
+        taTableMapsM2G = new JTextArea(18, 80);
+        taTableMapsM2G.setFont(FONT_FIELD);
+        taTableMapsM2G.setLineWrap(true);
+        taTableMapsM2G.setBorder(new CompoundBorder(
+            new LineBorder(BORDER, 1, true),
+            new EmptyBorder(10, 12, 10, 12)
+        ));
+        JScrollPane sp = new JScrollPane(taTableMapsM2G);
+        sp.setBorder(BorderFactory.createEmptyBorder());
+        sp.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
+        sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        // 期望高度 260px：真实高度由 GridBagLayout 按可用空间分配，这里只影响理想值，
+        // 过大的 preferred 会让压缩缺口变大，导致 mapCard 被挤压得更狠
+        sp.setPreferredSize(new Dimension(920, 260));
+        mapCard.add(sp, BorderLayout.CENTER);
+
+        panel.add(mapCard, gbc);
+
+        // ---- 行3: 覆盖/追加选项 ----
+        gbc.gridy = 2;
+        gbc.weighty = 0.15;  // 可伸缩：空间紧张时让出一部分，避免表映射行被全部压缩
+        gbc.insets = new Insets(0, 0, 8, 0);
+
+        JPanel optCard = new JPanel(new BorderLayout(0, 8));
+        optCard.setBackground(CARD);
+        optCard.setBorder(new CompoundBorder(
+            new LineBorder(BORDER, 1, true),
+            new EmptyBorder(8, 16, 8, 16)
+        ));
+        // 显式最低高度低于内容自然最小值，GridBagLayout 才能按 weighty 分摊压缩
+        optCard.setMinimumSize(new Dimension(0, 76));
+
+        JLabel optTitle = label("目标表已存在时的处理方法", FONT_BOLD, TEXT);
+        optCard.add(optTitle, BorderLayout.NORTH);
+
+        JPanel optRadioPanel = new JPanel();
+        optRadioPanel.setOpaque(false);
+        optRadioPanel.setLayout(new BoxLayout(optRadioPanel, BoxLayout.Y_AXIS));
+        optRadioPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        rbOverwriteM2G = new JRadioButton("覆盖 — 目标表不存在则创建；已存在则删除重建，以 MySQL 源端结构为准（默认）", true);
+        rbAppendM2G = new JRadioButton("追加 — 保留原有数据，仅插入新数据");
+        ButtonGroup bg = new ButtonGroup();
+        bg.add(rbOverwriteM2G);
+        bg.add(rbAppendM2G);
+        for (JRadioButton rb : new JRadioButton[]{rbOverwriteM2G, rbAppendM2G}) {
+            rb.setFont(FONT_FIELD);
+            rb.setBackground(CARD);
+            rb.setFocusPainted(false);
+            rb.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
+            rb.setAlignmentX(Component.LEFT_ALIGNMENT);
+            optRadioPanel.add(rb);
+        }
+
+        optCard.add(optRadioPanel, BorderLayout.CENTER);
+        panel.add(optCard, gbc);
+
+        // ---- 行4: 执行按钮 ----
+        gbc.gridy = 3;
+        gbc.weighty = 0;
+        gbc.insets = new Insets(0, 0, 0, 0);
+
+        JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+        btnPanel.setOpaque(false);
+        JButton btn = btnSolid("执行同步", PRIMARY, PRIMARY_H, true);
+        btn.setIcon(SvgIconUtils.get("play", 16, Color.WHITE));
+        btn.setFont(new Font("SansSerif", Font.BOLD, 16));
+        btn.addActionListener(e -> runM2G());
+        btnPanel.add(btn);
+        panel.add(btnPanel, gbc);
+
+        return panel;
+    }
+
+    // ---------- Tab3: GaussDB → Oracle ----------
     private JPanel buildG2OPanel() {
         JPanel panel = new JPanel(new GridBagLayout());
         panel.setBackground(BG);
@@ -433,7 +583,7 @@ public class DataSyncDialog extends BaseDialog {
         return panel;
     }
 
-    // ---------- Tab3: Excel → Oracle ----------
+    // ---------- Tab4: Excel → Oracle ----------
     private JPanel buildExcelOraclePanel() {
         JPanel panel = new JPanel(new GridBagLayout());
         panel.setBackground(BG);
@@ -507,7 +657,7 @@ public class DataSyncDialog extends BaseDialog {
         return panel;
     }
 
-    // ---------- Tab4: Excel → GaussDB ----------
+    // ---------- Tab5: Excel → GaussDB ----------
     private JPanel buildExcelGaussPanel() {
         JPanel panel = new JPanel(new GridBagLayout());
         panel.setBackground(BG);
@@ -726,6 +876,8 @@ public class DataSyncDialog extends BaseDialog {
     private void refreshAllCombos() {
         refreshCombo(cmbSrcOra,   "ORACLE");
         refreshCombo(cmbTgtGauss, "GAUSSDB");
+        refreshCombo(cmbSrcMySQL, "MYSQL");
+        refreshCombo(cmbTgtGaussM2G, "GAUSSDB");
         refreshCombo(cmbETO_Ora,  "ORACLE");
         refreshCombo(cmbETG_Gauss,"GAUSSDB");
         refreshCombo(cmbSrcGauss, "GAUSSDB");
@@ -738,7 +890,7 @@ public class DataSyncDialog extends BaseDialog {
         cmb.addItem("");
         List<DataSource> sources = DataSourceStore.load();
         for (DataSource ds : sources) {
-            if (ds.getType().equalsIgnoreCase(type)) {
+            if (ds.getType() != null && ds.getType().equalsIgnoreCase(type)) {
                 cmb.addItem(ds.getName());
             }
         }
@@ -790,6 +942,28 @@ public class DataSyncDialog extends BaseDialog {
             tableSpec
         );
         if (rbAppend.isSelected()) cmd.add("--append");
+        launchProcess(cmd);
+    }
+
+    private void runM2G() {
+        DataSource src = getSelected(cmbSrcMySQL);
+        DataSource tgt = getSelected(cmbTgtGaussM2G);
+        if (src == null || tgt == null) {
+            warn("请选择有效的源端和目标端数据源");
+            return;
+        }
+        String tableSpec = taTableMapsM2G.getText().trim();
+        if (tableSpec.isEmpty()) {
+            warn("请输入表映射（如: TABLE1,TABLE2 或 OLD:NEW）");
+            return;
+        }
+        List<String> cmd = buildCommand(
+            "com.sunzh.sync.MySQLToGaussDB",
+            src.buildUrl(), src.getUser(), src.getPassword(),
+            tgt.buildUrl(), tgt.getUser(), tgt.getPassword(),
+            tableSpec
+        );
+        if (rbAppendM2G.isSelected()) cmd.add("--append");
         launchProcess(cmd);
     }
 

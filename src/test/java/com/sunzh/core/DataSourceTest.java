@@ -66,6 +66,37 @@ public class DataSourceTest {
     }
 
     /**
+     * 测试 MySQL
+     */
+    @Test
+    public void testDataSourceMySQL() {
+        DataSource ds = new DataSource(
+                "mysql",
+                "MYSQL",
+                "localhost",
+                3306,
+                "testdb",
+                null,
+                "root",
+                "rootpwd"
+        );
+        String expected = "jdbc:mysql://localhost:3306/testdb"
+                + "?useUnicode=true&characterEncoding=UTF-8&useSSL=false"
+                + "&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"
+                + "&zeroDateTimeBehavior=convertToNull&connectTimeout=10000";
+        assertEquals(expected, ds.buildUrl());
+    }
+
+    /**
+     * 测试 MySQL 未填库名时返回空 URL
+     */
+    @Test
+    public void testDataSourceMySQLWithoutDatabase() {
+        DataSource ds = new DataSource("mysql", "MYSQL", "localhost", 3306, "", null, "root", "x");
+        assertEquals("", ds.buildUrl());
+    }
+
+    /**
      * 测试 GaussDB（无 schema）
      */
     @Test
