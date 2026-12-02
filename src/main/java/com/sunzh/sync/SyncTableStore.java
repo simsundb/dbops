@@ -22,7 +22,7 @@ import java.util.*;
  * }
  * }</pre>
  *
- * <p>只有 MySQL → GaussDB 预置了 6 张核心表，其余方向默认空清单，
+ * <p>只有 MySQL → GaussDB 预置了 5 张核心表，其余方向默认空清单，
  * 由运维在界面上维护或直接编辑文件。</p>
  */
 public final class SyncTableStore {
@@ -36,7 +36,6 @@ public final class SyncTableStore {
                         "cloud_dev_cr_db_center_env",
                         "cloud_dev_cr_db_center",
                         "cloud_dev_cr_table_meta",
-                        "cloud_dev_cr_ticket_sync_step",
                         "cloud_dev_cr_table_column_meta",
                         "cloud_dev_cr_column_meta_std"))),
         GAUSSDB_TO_ORACLE("gaussdb_to_oracle_tables.json", "GaussDB → Oracle",

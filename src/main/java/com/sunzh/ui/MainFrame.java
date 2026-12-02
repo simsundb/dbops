@@ -12,6 +12,7 @@ import com.sunzh.ui.components.StatusBar;
 import com.sunzh.ui.dialogs.ObjectQueryDialog;
 import com.sunzh.ui.dialogs.SchemaCompareDialog;
 import com.sunzh.ui.dialogs.SettingsDialog;
+import com.sunzh.ui.components.FeatureRingPanel;
 import com.sunzh.utils.SvgIconUtils;
 import com.sunzh.utils.ThemeUtils;
 
@@ -277,7 +278,7 @@ public class MainFrame extends JFrame {
         return menu;
     }
 
-    // ---- 首页内容面板 ----
+    // ---- 首页内容面板：饼图式功能圆环 ----
     private JPanel createContentPanel() {
         JPanel panel = new JPanel(new BorderLayout()) {
             @Override
@@ -293,144 +294,24 @@ public class MainFrame extends JFrame {
                 g2d.fillRect(0, 0, w, h);
             }
         };
-        panel.setBorder(new EmptyBorder(30, 30, 30, 30));
+        panel.setBorder(new EmptyBorder(16, 30, 16, 30));
 
-        JPanel centerWrap = new JPanel(new GridBagLayout());
-        centerWrap.setOpaque(false);
+        // 菜单增删只改这里；圆环会自动按数量均分扇区并缩小图标/字号
+        java.util.List<FeatureRingPanel.Item> features = java.util.Arrays.asList(
+                new FeatureRingPanel.Item("db-connect", "数据源",     "配置数据库连接"),
+                new FeatureRingPanel.Item("compare",    "结构对比",   "表与列结构对比"),
+                new FeatureRingPanel.Item("db-migrate", "数据同步",   "跨库同步与Excel入库"),
+                new FeatureRingPanel.Item("file-code",  "SQL执行",    "批量执行SQL脚本"),
+                new FeatureRingPanel.Item("db-check",   "数据库巡检", "巡检并生成报告"),
+                new FeatureRingPanel.Item("database",   "对象查询",   "查询数据库对象"),
+                new FeatureRingPanel.Item("db-stats",   "自定义查询", "自定义查询与统计"),
+                new FeatureRingPanel.Item("db-backup",  "数据库备份", "SSH远程备份"),
+                new FeatureRingPanel.Item("db-star",    "数据质量",   "检查与清洗规则")
+        );
 
-        JPanel card = new JPanel();
-        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBackground(new Color(255, 255, 255, 235));
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeUtils.COLOR_BORDER, 1),
-                BorderFactory.createEmptyBorder(28, 60, 28, 60)));
-        // 固定卡片尺寸：宽 600（内容区 478，可排 3 个按钮/行 × 2 行），
-        // 高度 420 保证在最小窗口（900×650）下也完整可见，最下行图标不再被截断。
-        // 不能只设 maximumSize：GridBagLayout 布局时按 preferredSize 取宽，
-        // 默认窗口下卡片会按 960（单行 6 按钮）溢出，最右侧被截断。
-        card.setPreferredSize(new Dimension(600, 420));
-        card.setMaximumSize(new Dimension(600, 420));
-
-        JLabel bigIcon = new JLabel(SvgIconUtils.get("monitor", 36, ThemeUtils.COLOR_PRIMARY));
-        bigIcon.setAlignmentX(Component.CENTER_ALIGNMENT);
-        card.add(bigIcon);
-        card.add(Box.createVerticalStrut(14));
-
-        // 平台名已显示在顶部品牌区，这里只写"欢迎使用"，避免重复
-        JLabel welcome = new JLabel("欢迎使用", JLabel.CENTER);
-        welcome.setFont(new Font("Microsoft YaHei", Font.BOLD, 22));
-        welcome.setForeground(ThemeUtils.COLOR_TEXT);
-        welcome.setAlignmentX(Component.CENTER_ALIGNMENT);
-        card.add(welcome);
-        card.add(Box.createVerticalStrut(8));
-
-        JLabel hint = new JLabel("点击下方图标或顶部菜单打开功能", JLabel.CENTER);
-        hint.setFont(new Font("Microsoft YaHei", Font.PLAIN, 14));
-        hint.setForeground(ThemeUtils.COLOR_TEXT_SECONDARY);
-        hint.setAlignmentX(Component.CENTER_ALIGNMENT);
-        card.add(hint);
-        card.add(Box.createVerticalStrut(24));
-
-        JPanel quickBtns = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 10));
-        quickBtns.setOpaque(false);
-        quickBtns.setAlignmentX(Component.CENTER_ALIGNMENT);
-
-        // ========== 快捷按钮定义（新增第7项：数据质量） ==========
-        String[][] features = {
-                {"settings", "数据源", "配置数据库源"},
-                {"compare", "结构对比", "Gauss数据库结构对比:表/列/索引/序列/同义词"},
-                {"transfer", "数据同步", "Excel数据入库和Oracle与Gauss跨库表数据同步"},
-                {"file-code", "SQL执行", "数据库脚本x.sql脚本批量执行"},
-                {"search", "数据库巡检", "Gauss数据库自定义指标巡检,并生成巡检报告"},
-                {"backup", "数据库备份", "通过SSH远程备份GaussDB数据库"}
-        };
-
-        for (String[] f : features) {
-            JPanel btn = createFeatureButton(f[0], f[1], f[2]);
-            quickBtns.add(btn);
-        }
-        card.add(quickBtns);
-
-        centerWrap.add(card);
-        panel.add(centerWrap, BorderLayout.CENTER);
+        FeatureRingPanel ring = new FeatureRingPanel(features, item -> openFeature(item.title));
+        panel.add(ring, BorderLayout.CENTER);
         return panel;
-    }
-
-    private JPanel createFeatureButton(String iconName, String title, String desc) {
-        final JPanel btn = new JPanel();
-        btn.setLayout(new BoxLayout(btn, BoxLayout.Y_AXIS));
-        btn.setBackground(ThemeUtils.COLOR_BG_CARD);
-        btn.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(ThemeUtils.COLOR_BORDER, 1),
-                BorderFactory.createEmptyBorder(12, 16, 12, 16)));
-        btn.setPreferredSize(new Dimension(146, 86));
-        btn.setMaximumSize(new Dimension(146, 86));
-        btn.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        btn.setToolTipText(desc);
-
-        ImageIcon svgIcon = SvgIconUtils.get(iconName, 20, ThemeUtils.COLOR_PRIMARY);
-        JLabel iconLbl = new JLabel(svgIcon);
-        iconLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
-        btn.add(iconLbl);
-
-        btn.add(Box.createVerticalStrut(6));
-
-        JLabel titleLbl = new JLabel(title, JLabel.CENTER);
-        titleLbl.setFont(new Font("Microsoft YaHei", Font.BOLD, 12));
-        titleLbl.setForeground(ThemeUtils.COLOR_TEXT);
-        titleLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
-        btn.add(titleLbl);
-        btn.add(Box.createVerticalStrut(2));
-
-        JLabel descLbl = new JLabel(desc, JLabel.CENTER);
-        descLbl.setFont(new Font("Microsoft YaHei", Font.PLAIN, 10));
-        descLbl.setForeground(ThemeUtils.COLOR_TEXT_HINT);
-        descLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
-        btn.add(descLbl);
-
-        // 关键：点击/悬停必须覆盖卡片内的图标、标题、说明等子标签。
-        // 只监听外层 JPanel 时，点在文字上没有任何反应（子组件不会把鼠标事件冒泡给父容器）。
-        java.awt.event.MouseAdapter interaction = new java.awt.event.MouseAdapter() {
-            @Override
-            public void mouseClicked(java.awt.event.MouseEvent e) {
-                openFeature(title);
-            }
-            @Override
-            public void mouseEntered(java.awt.event.MouseEvent e) {
-                if (isInside(btn, e)) setFeatureHover(btn, true);
-            }
-            @Override
-            public void mouseExited(java.awt.event.MouseEvent e) {
-                if (!isInside(btn, e)) setFeatureHover(btn, false);
-            }
-        };
-        installMouseListener(btn, interaction);
-
-        return btn;
-    }
-
-    /** 把监听器装到组件及其所有子组件上，让整张卡片都可点。 */
-    private static void installMouseListener(Component c, java.awt.event.MouseListener listener) {
-        c.addMouseListener(listener);
-        c.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        if (c instanceof Container) {
-            for (Component child : ((Container) c).getComponents()) {
-                installMouseListener(child, listener);
-            }
-        }
-    }
-
-    /** 从子组件上的鼠标事件判断指针是否仍在整卡范围内，避免父/子切换时闪烁。 */
-    private static boolean isInside(Component root, java.awt.event.MouseEvent e) {
-        Point p = SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), root);
-        return root.contains(p);
-    }
-
-    private void setFeatureHover(JPanel btn, boolean hover) {
-        btn.setBackground(hover ? ThemeUtils.COLOR_PRIMARY_SOFT : ThemeUtils.COLOR_BG_CARD);
-        btn.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(hover ? ThemeUtils.COLOR_PRIMARY : ThemeUtils.COLOR_BORDER, 1),
-                BorderFactory.createEmptyBorder(12, 16, 12, 16)));
     }
 
     private void openFeature(String title) {
@@ -440,6 +321,8 @@ public class MainFrame extends JFrame {
             case "数据同步": openDataSyncDialog(); break;
             case "SQL执行": openScriptRunnerDialog(); break;
             case "数据库巡检": openCheckModelDialog(); break;
+            case "对象查询": openObjectQueryDialog(); break;
+            case "自定义查询": openStatsQueryDialog(); break;
             case "数据库备份": openSshBackupDialog(); break;
             case "数据质量": openQualitySummaryDialog(); break;
             default: break;

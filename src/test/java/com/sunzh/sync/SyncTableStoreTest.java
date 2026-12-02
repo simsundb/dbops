@@ -54,7 +54,6 @@ public class SyncTableStoreTest {
                 "cloud_dev_cr_db_center_env",
                 "cloud_dev_cr_db_center",
                 "cloud_dev_cr_table_meta",
-                "cloud_dev_cr_ticket_sync_step",
                 "cloud_dev_cr_table_column_meta",
                 "cloud_dev_cr_column_meta_std"),
                 SyncTableStore.Kind.MYSQL_TO_GAUSSDB.getDefaults());
