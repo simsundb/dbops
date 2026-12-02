@@ -193,6 +193,12 @@ public class GaussDBToOracle {
                     failCount++;
                     log("ERROR: 表 " + sourceTable + " 同步失败: " + e.getMessage());
                     e.printStackTrace();
+                    // 批量失败后连接会停在 aborted 事务里；不回滚会让后续每张表都跟着失败
+                    try {
+                        tgtConn.rollback();
+                    } catch (SQLException re) {
+                        log("WARNING: 回滚事务失败: " + re.getMessage());
+                    }
                 }
             }
 

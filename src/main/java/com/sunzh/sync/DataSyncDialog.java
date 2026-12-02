@@ -13,6 +13,7 @@ import java.awt.*;
 import java.awt.event.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -49,6 +50,9 @@ public class DataSyncDialog extends BaseDialog {
 
     // -------------------- UI 组件 --------------------
     private JTextArea logArea;
+    /** 完整执行日志（界面只保留最近 5000 行，导出时用全量）。 */
+    private final StringBuilder fullLog = new StringBuilder();
+    private static final int MAX_LOG_CHARS = 8 * 1024 * 1024;
     private JButton btnStop;
     private SwingWorker<?, ?> currentWorker;
     private Process currentProcess;
@@ -157,16 +161,24 @@ public class DataSyncDialog extends BaseDialog {
         title.setForeground(TEXT);
         p.add(title, BorderLayout.WEST);
 
-        JButton clearBtn = new JButton("清空日志");
-        clearBtn.setIcon(SvgIconUtils.get("clear", 14, PRIMARY));
-        clearBtn.setFont(FONT_SMALL);
-        clearBtn.setText("清空日志");
-        clearBtn.setForeground(PRIMARY);
-        clearBtn.setBorderPainted(false);
-        clearBtn.setContentAreaFilled(false);
-        clearBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        clearBtn.addActionListener(e -> logArea.setText(""));
-        p.add(clearBtn, BorderLayout.EAST);
+        JPanel logActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        logActions.setOpaque(false);
+
+        JButton exportBtn = new JButton("导出日志", SvgIconUtils.get("download", 14, PRIMARY));
+        styleLogAction(exportBtn);
+        exportBtn.setToolTipText("把本次执行日志（含异常明细）导出为独立的 .log 文件");
+        exportBtn.addActionListener(e -> exportLog());
+        logActions.add(exportBtn);
+
+        JButton clearBtn = new JButton("清空日志", SvgIconUtils.get("clear", 14, PRIMARY));
+        styleLogAction(clearBtn);
+        clearBtn.addActionListener(e -> {
+            logArea.setText("");
+            fullLog.setLength(0);
+        });
+        logActions.add(clearBtn);
+
+        p.add(logActions, BorderLayout.EAST);
         return p;
     }
 
@@ -1384,6 +1396,11 @@ public class DataSyncDialog extends BaseDialog {
     // -------------------- 日志 --------------------
     private void appendLog(String msg, Color c) {
         SwingUtilities.invokeLater(() -> {
+            fullLog.append(msg).append('\n');
+            if (fullLog.length() > MAX_LOG_CHARS) {
+                int cut = fullLog.indexOf("\n", fullLog.length() - MAX_LOG_CHARS);
+                if (cut > 0) fullLog.delete(0, cut + 1);
+            }
             logArea.append(msg + "\n");
             if (logArea.getLineCount() > 5000) {
                 try {
@@ -1392,6 +1409,41 @@ public class DataSyncDialog extends BaseDialog {
                 } catch (Exception ignored) {}
             }
         });
+    }
+
+    private void styleLogAction(JButton b) {
+        b.setFont(FONT_SMALL);
+        b.setForeground(PRIMARY);
+        b.setBorderPainted(false);
+        b.setContentAreaFilled(false);
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+    }
+
+    /** 把本次执行日志导出为独立的 UTF-8 文件；界面只显示最近 5000 行，这里导出的是全量。 */
+    private void exportLog() {
+        String content = fullLog.length() > 0 ? fullLog.toString() : logArea.getText();
+        if (content.trim().isEmpty()) {
+            warn("当前没有可导出的日志");
+            return;
+        }
+
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("导出执行日志");
+        chooser.setSelectedFile(new File("数据同步日志_"
+                + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")) + ".log"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+
+        File file = chooser.getSelectedFile();
+        String lower = file.getName().toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".log") && !lower.endsWith(".txt")) {
+            file = new File(file.getParentFile(), file.getName() + ".log");
+        }
+        try {
+            Files.write(file.toPath(), content.getBytes(StandardCharsets.UTF_8));
+            JOptionPane.showMessageDialog(this, "日志已导出:\n" + file.getAbsolutePath());
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(this, "导出失败: " + e.getMessage(), "错误", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private void warn(String msg) {

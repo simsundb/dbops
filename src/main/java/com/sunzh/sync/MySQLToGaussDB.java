@@ -38,6 +38,9 @@ import java.util.*;
  */
 public class MySQLToGaussDB {
 
+    /** GaussDB varchar(n)/char(n) 的上限（字节）。 */
+    private static final long MAX_VARCHAR_BYTES = 10485760L;
+
     private static final int FETCH_SIZE = 5000;
     private static final int BATCH_SIZE = 5000;
 
@@ -79,6 +82,7 @@ public class MySQLToGaussDB {
         int succCount = 0;
         int failCount = 0;
         long totalRows = 0;
+        long totalFailedRows = 0;
         LocalDateTime overallStart = LocalDateTime.now();
 
         try (Connection srcConn = DriverManager.getConnection(pa.srcUrl, pa.srcUser, pa.srcPassword);
@@ -183,7 +187,9 @@ public class MySQLToGaussDB {
 
                     String selectSql = buildSelectSql(srcTable.qualifiedName, columns);
                     String insertSql = buildInsertSql(gaussTable, columns);
-                    long count = 0;
+                    long okRows = 0;
+                    long badRows = 0;
+                    long rowNo = 0;
 
                     // MySQL 流式读取：forward-only + fetchSize=Integer.MIN_VALUE，
                     // 否则驱动会把整个结果集读进内存，大表直接 OOM。
@@ -194,39 +200,50 @@ public class MySQLToGaussDB {
                         try (ResultSet rs = srcStmt.executeQuery(selectSql);
                              PreparedStatement pstmt = tgtConn.prepareStatement(insertSql)) {
 
-                            while (rs.next()) {
-                                for (int i = 0; i < columns.size(); i++) {
-                                    setParamByType(pstmt, i + 1, rs, columns.get(i));
-                                }
-                                pstmt.addBatch();
-                                count++;
+                            List<Object[]> batch = new ArrayList<>(BATCH_SIZE);
+                            long committed = 0;
 
-                                if (count % BATCH_SIZE == 0) {
-                                    pstmt.executeBatch();
-                                    pstmt.clearBatch();
-                                    tgtConn.commit();
-                                    log(String.format("  [%s] 已提交 %d 行, 耗时 %s",
-                                            now(), count, elapsedSince(tableStart)));
+                            while (rs.next()) {
+                                rowNo++;
+                                batch.add(readRow(rs, columns));
+                                if (batch.size() >= BATCH_SIZE) {
+                                    long[] r = flushBatch(tgtConn, pstmt, batch, columns, mysqlTable,
+                                            rowNo - batch.size() + 1, committed, tableStart);
+                                    okRows += r[0];
+                                    badRows += r[1];
+                                    committed += r[0];
+                                    batch.clear();
                                 }
                             }
-                            if (count % BATCH_SIZE != 0) {
-                                pstmt.executeBatch();
-                                pstmt.clearBatch();
-                                tgtConn.commit();
+                            if (!batch.isEmpty()) {
+                                long[] r = flushBatch(tgtConn, pstmt, batch, columns, mysqlTable,
+                                        rowNo - batch.size() + 1, committed, tableStart);
+                                okRows += r[0];
+                                badRows += r[1];
+                                batch.clear();
                             }
                         }
                     }
 
-                    totalRows += count;
+                    totalRows += okRows;
+                    totalFailedRows += badRows;
                     log("");
-                    log("  [" + (ti + 1) + "/" + pa.mappings.size() + "] " + mysqlTable + " 完成: " + count + " 行, 耗时 " +
-                            Duration.between(tableStart, LocalDateTime.now()).toString().substring(2));
+                    log("  [" + (ti + 1) + "/" + pa.mappings.size() + "] " + mysqlTable + " 完成: "
+                            + okRows + " 行成功" + (badRows > 0 ? ", " + badRows + " 行失败(明细见上方日志)" : "")
+                            + ", 耗时 " + Duration.between(tableStart, LocalDateTime.now()).toString().substring(2));
                     succCount++;
 
                 } catch (Exception e) {
                     failCount++;
                     log("ERROR: 表 " + mysqlTable + " 同步失败: " + e.getMessage());
                     e.printStackTrace();
+                    // 批量失败后连接会停在 aborted 事务里；不回滚的话，后续每张表都会报
+                    // "current transaction is aborted"，把一次数据问题放大成整轮失败。
+                    try {
+                        tgtConn.rollback();
+                    } catch (SQLException re) {
+                        log("WARNING: 回滚事务失败: " + re.getMessage());
+                    }
                 }
             }
 
@@ -240,6 +257,9 @@ public class MySQLToGaussDB {
             log("  成功:      " + succCount);
             log("  失败:      " + failCount);
             log("  总行数:    " + totalRows);
+            if (totalFailedRows > 0) {
+                log("  失败行数:  " + totalFailedRows);
+            }
             log("  总耗时:    " + Duration.between(overallStart, LocalDateTime.now()).toString().substring(2));
             log("========================================");
         } catch (SQLException e) {
@@ -427,7 +447,7 @@ public class MySQLToGaussDB {
                                         boolean caseInsensitive) throws SQLException {
         String sql =
             "SELECT table_schema, table_name, column_name, data_type, column_type, " +
-            "       character_maximum_length, numeric_precision, numeric_scale, column_key, extra " +
+            "       character_maximum_length, character_set_name, numeric_precision, numeric_scale, column_key, extra " +
             "FROM information_schema.columns " +
             "WHERE table_schema = COALESCE(?, DATABASE()) " +
             "  AND " + (caseInsensitive ? "LOWER(table_name) = LOWER(?)" : "table_name = ?") + " " +
@@ -460,6 +480,7 @@ public class MySQLToGaussDB {
                     col.unsigned     = columnType != null && columnType.toLowerCase(Locale.ROOT).contains("unsigned");
                     long len         = rs.getLong("character_maximum_length");
                     col.length       = rs.wasNull() ? 0 : len;
+                    col.charset      = rs.getString("character_set_name");
                     col.precision    = rs.getInt("numeric_precision");
                     col.scale        = rs.getInt("numeric_scale");
                     col.primaryKey   = "PRI".equalsIgnoreCase(rs.getString("column_key"));
@@ -581,11 +602,15 @@ public class MySQLToGaussDB {
             case "year":
                 return "integer";
             case "char":
-                return "char(" + (col.length > 0 ? col.length : 1) + ")";
+                // 用 varchar 而不是 char：GaussDB 的 char(n) 按字节补空格，MySQL 的 char(n) 按字符，
+                // 放大后会带回多余尾部空格；varchar 能原样保留取到的值。
+                return "varchar(" + byteLength(col.length > 0 ? col.length : 1, col) + ")";
             case "varchar": {
-                long len = col.length > 0 ? col.length : 4000;
-                if (len > 10485760L) return "text";
-                return "varchar(" + len + ")";
+                // MySQL 的 n 是字符数，GaussDB 的 varchar(n) 按字节计，必须乘以单字符最大字节数，
+                // 否则中文列（如 varchar(4000) 注释）会因 4000 字节上限而插入失败。
+                long chars = col.length > 0 ? col.length : 4000;
+                if (chars > MAX_VARCHAR_BYTES / 4) return "text";
+                return "varchar(" + byteLength(chars, col) + ")";
             }
             case "json":
                 return "json";
@@ -613,6 +638,31 @@ public class MySQLToGaussDB {
                 return "bytea";
             default:
                 return "text";
+        }
+    }
+
+    /** MySQL 字符数 -> GaussDB 字节数（未知字符集按 utf8mb4 的 4 字节计）。 */
+    private static long byteLength(long chars, ColInfo col) {
+        long v = chars * maxBytesPerChar(col.charset);
+        return Math.min(v, MAX_VARCHAR_BYTES);
+    }
+
+    private static int maxBytesPerChar(String charset) {
+        if (charset == null) return 4;
+        switch (charset.toLowerCase(Locale.ROOT)) {
+            case "ascii":
+            case "latin1":
+            case "binary":
+                return 1;
+            case "gbk":
+            case "gb2312":
+            case "big5":
+                return 2;
+            case "utf8":
+            case "utf8mb3":
+                return 3;
+            default:
+                return 4;   // utf8mb4 / gb18030 等
         }
     }
 
@@ -721,25 +771,156 @@ public class MySQLToGaussDB {
         return s + "s";
     }
 
-    private void setParamByType(PreparedStatement pstmt, int idx, ResultSet rs, ColInfo col) throws Exception {
-        // 占位列（GaussDB 有但 MySQL 没有的列）设为 NULL
-        if ("DUMMY".equals(col.mysqlType)) {
-            pstmt.setNull(idx, Types.VARCHAR);
-            return;
+    /** 把一行读成参数快照：整批失败时可逐行重试，不必回到源端重新取数。 */
+    private Object[] readRow(ResultSet rs, List<ColInfo> columns) throws SQLException {
+        Object[] row = new Object[columns.size()];
+        for (int i = 0; i < columns.size(); i++) {
+            ColInfo col = columns.get(i);
+            if ("DUMMY".equals(col.mysqlType)) {
+                row[i] = null;
+            } else if (isBinaryType(col.mysqlType)) {
+                row[i] = rs.getBytes(i + 1);
+            } else {
+                row[i] = rs.getString(i + 1);
+            }
+        }
+        return row;
+    }
+
+    private void bindRow(PreparedStatement pstmt, Object[] row, List<ColInfo> columns) throws SQLException {
+        for (int i = 0; i < columns.size(); i++) {
+            ColInfo col = columns.get(i);
+            Object value = row[i];
+            if (col.mysqlType != null && isBinaryType(col.mysqlType)) {
+                if (value == null) {
+                    pstmt.setNull(i + 1, Types.BINARY);
+                } else {
+                    pstmt.setBytes(i + 1, (byte[]) value);
+                }
+            } else {
+                // 数值/日期统一按字符串绑定：GaussDB 的 assignment cast 会按目标列类型解析，
+                // 与 OracleToGaussDB 的处理方式保持一致。
+                pstmt.setString(i + 1, (String) value);
+            }
+        }
+    }
+
+    /**
+     * 提交一批数据。整批失败时回滚并逐行重试：能插入的继续插入，出错的行记录到日志，
+     * 不因为个别脏数据让整张表（以及后续表）全部失败。
+     *
+     * @return 长度为 2 的数组：[成功行数, 失败行数]
+     */
+    private long[] flushBatch(Connection conn, PreparedStatement pstmt, List<Object[]> rows,
+                              List<ColInfo> columns, String table, long firstRowNo,
+                              long committedBefore, LocalDateTime tableStart) {
+        try {
+            for (Object[] row : rows) {
+                bindRow(pstmt, row, columns);
+                pstmt.addBatch();
+            }
+            pstmt.executeBatch();
+            pstmt.clearBatch();
+            conn.commit();
+            log(String.format("  已提交 %d 行, 耗时 %s",
+                    committedBefore + rows.size(), elapsedSince(tableStart)));
+            return new long[]{rows.size(), 0};
+        } catch (SQLException batchError) {
+            try {
+                pstmt.clearBatch();
+                conn.rollback();
+            } catch (SQLException ignored) {
+            }
+            log("WARNING: 批量提交失败，改为逐行插入以定位异常行: " + clip(firstLine(batchError.getMessage()), 600));
+
+            long ok = 0;
+            long bad = 0;
+            long rowNo = firstRowNo;
+            for (Object[] row : rows) {
+                try {
+                    bindRow(pstmt, row, columns);
+                    pstmt.executeUpdate();
+                    conn.commit();
+                    ok++;
+                } catch (SQLException rowError) {
+                    bad++;
+                    try {
+                        conn.rollback();
+                    } catch (SQLException ignored) {
+                    }
+                    logRowError(table, rowNo, row, columns, rowError);
+                }
+                rowNo++;
+            }
+            log(String.format("  本批逐行重试完成: 成功 %d 行, 失败 %d 行", ok, bad));
+            return new long[]{ok, bad};
+        }
+    }
+
+    /** 记录单行失败：行号、主键、出错列的长度与预览，便于导出日志后定位源数据。 */
+    private void logRowError(String table, long rowNo, Object[] row, List<ColInfo> columns, SQLException e) {
+        String fullMessage = e.getMessage();
+        String message = firstLine(fullMessage);
+        StringBuilder sb = new StringBuilder();
+        sb.append("ERROR: 表 ").append(table).append(" 第 ").append(rowNo).append(" 行插入失败: ")
+                .append(clip(message, 600));
+
+        // GaussDB 把 "referenced column: xxx" 放在第二行，必须从完整消息里找
+        String badColumn = referencedColumn(fullMessage);
+        if (badColumn != null) {
+            for (int i = 0; i < columns.size(); i++) {
+                if (columns.get(i).gaussName.equalsIgnoreCase(badColumn)) {
+                    Object v = row[i];
+                    String text = v == null ? "null" : String.valueOf(v);
+                    sb.append(" | 列 ").append(columns.get(i).gaussName)
+                            .append(" 长度=").append(text.length())
+                            .append(" 预览=").append(clip(preview(text), 120));
+                    break;
+                }
+            }
         }
 
-        if (isBinaryType(col.mysqlType)) {
-            byte[] bytes = rs.getBytes(idx);
-            if (bytes == null) {
-                pstmt.setNull(idx, Types.BINARY);
-            } else {
-                pstmt.setBytes(idx, bytes);
+        List<String> pk = new ArrayList<>();
+        for (int i = 0; i < columns.size(); i++) {
+            if (columns.get(i).primaryKey) {
+                pk.add(columns.get(i).gaussName + "=" + preview(String.valueOf(row[i])));
             }
-        } else {
-            // 数值/日期统一按字符串绑定：GaussDB 的 assignment cast 会按目标列类型解析，
-            // 与 OracleToGaussDB 的处理方式保持一致。
-            pstmt.setString(idx, rs.getString(idx));
         }
+        if (!pk.isEmpty()) sb.append(" | 主键: ").append(String.join(", ", pk));
+        log(sb.toString());
+    }
+
+    private static String referencedColumn(String message) {
+        if (message == null) return null;
+        String key = "referenced column:";
+        int i = message.indexOf(key);
+        if (i < 0) return null;
+        String rest = message.substring(i + key.length()).trim();
+        int end = rest.indexOf('\n');
+        if (end < 0) end = rest.indexOf('\r');
+        if (end < 0) end = rest.length();
+        String name = rest.substring(0, end).trim();
+        return name.isEmpty() ? null : name;
+    }
+
+    private static String firstLine(String message) {
+        if (message == null) return "";
+        int end = message.indexOf('\n');
+        if (end < 0) end = message.indexOf('\r');
+        if (end < 0) end = message.length();
+        return message.substring(0, end).trim();
+    }
+
+    /** 单行预览：压掉换行并截断，避免日志被超长值撑爆。 */
+    private static String preview(String value) {
+        if (value == null) return "null";
+        String v = value.replaceAll("[\\r\\n]+", " ").trim();
+        return clip(v, 80);
+    }
+
+    private static String clip(String value, int max) {
+        if (value == null) return "";
+        return value.length() <= max ? value : value.substring(0, max) + "...";
     }
 
     private static void log(String msg) {
@@ -755,6 +936,7 @@ public class MySQLToGaussDB {
         String gaussName;     // GaussDB 列名（小写）
         String mysqlType;     // MySQL 数据类型（小写）；"DUMMY" 表示占位列
         String columnType;    // 完整类型，如 int unsigned / decimal(10,2)
+        String charset;       // MySQL 字符集（utf8mb4 / gbk / latin1 ...），决定字节换算倍数
         boolean unsigned;
         boolean primaryKey;
         boolean autoIncrement;

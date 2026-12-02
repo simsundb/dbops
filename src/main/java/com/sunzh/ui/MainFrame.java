@@ -324,7 +324,7 @@ public class MainFrame extends JFrame {
         card.add(welcome);
         card.add(Box.createVerticalStrut(8));
 
-        JLabel hint = new JLabel("请从[功能菜单]选择要使用的工具", JLabel.CENTER);
+        JLabel hint = new JLabel("点击下方图标或顶部菜单打开功能", JLabel.CENTER);
         hint.setFont(new Font("Microsoft YaHei", Font.PLAIN, 14));
         hint.setForeground(ThemeUtils.COLOR_TEXT_SECONDARY);
         hint.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -368,40 +368,10 @@ public class MainFrame extends JFrame {
         btn.setCursor(new Cursor(Cursor.HAND_CURSOR));
         btn.setToolTipText(desc);
 
-        btn.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseEntered(java.awt.event.MouseEvent e) {
-                btn.setBackground(ThemeUtils.COLOR_PRIMARY_SOFT);
-                btn.setBorder(BorderFactory.createCompoundBorder(
-                        BorderFactory.createLineBorder(ThemeUtils.COLOR_PRIMARY, 1),
-                        BorderFactory.createEmptyBorder(12, 16, 12, 16)));
-            }
-            public void mouseExited(java.awt.event.MouseEvent e) {
-                btn.setBackground(ThemeUtils.COLOR_BG_CARD);
-                btn.setBorder(BorderFactory.createCompoundBorder(
-                        BorderFactory.createLineBorder(ThemeUtils.COLOR_BORDER, 1),
-                        BorderFactory.createEmptyBorder(12, 16, 12, 16)));
-            }
-        });
-
         ImageIcon svgIcon = SvgIconUtils.get(iconName, 20, ThemeUtils.COLOR_PRIMARY);
         JLabel iconLbl = new JLabel(svgIcon);
         iconLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
         btn.add(iconLbl);
-
-        // 统一处理快捷按钮点击事件
-        btn.addMouseListener(new java.awt.event.MouseAdapter() {
-            public void mouseClicked(java.awt.event.MouseEvent e) {
-                switch (title) {
-                    case "数据源": openDataSourceDialog(); break;
-                    case "结构对比": openComparisonDialog(); break;
-                    case "数据同步": openDataSyncDialog(); break;
-                    case "SQL执行": openScriptRunnerDialog(); break;
-                    case "数据库巡检": openCheckModelDialog(); break;
-                    case "数据库备份": openSshBackupDialog(); break;
-                    case "数据质量": openQualitySummaryDialog(); break;   // 新增
-                }
-            }
-        });
 
         btn.add(Box.createVerticalStrut(6));
 
@@ -418,7 +388,62 @@ public class MainFrame extends JFrame {
         descLbl.setAlignmentX(Component.CENTER_ALIGNMENT);
         btn.add(descLbl);
 
+        // 关键：点击/悬停必须覆盖卡片内的图标、标题、说明等子标签。
+        // 只监听外层 JPanel 时，点在文字上没有任何反应（子组件不会把鼠标事件冒泡给父容器）。
+        java.awt.event.MouseAdapter interaction = new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                openFeature(title);
+            }
+            @Override
+            public void mouseEntered(java.awt.event.MouseEvent e) {
+                if (isInside(btn, e)) setFeatureHover(btn, true);
+            }
+            @Override
+            public void mouseExited(java.awt.event.MouseEvent e) {
+                if (!isInside(btn, e)) setFeatureHover(btn, false);
+            }
+        };
+        installMouseListener(btn, interaction);
+
         return btn;
+    }
+
+    /** 把监听器装到组件及其所有子组件上，让整张卡片都可点。 */
+    private static void installMouseListener(Component c, java.awt.event.MouseListener listener) {
+        c.addMouseListener(listener);
+        c.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        if (c instanceof Container) {
+            for (Component child : ((Container) c).getComponents()) {
+                installMouseListener(child, listener);
+            }
+        }
+    }
+
+    /** 从子组件上的鼠标事件判断指针是否仍在整卡范围内，避免父/子切换时闪烁。 */
+    private static boolean isInside(Component root, java.awt.event.MouseEvent e) {
+        Point p = SwingUtilities.convertPoint(e.getComponent(), e.getPoint(), root);
+        return root.contains(p);
+    }
+
+    private void setFeatureHover(JPanel btn, boolean hover) {
+        btn.setBackground(hover ? ThemeUtils.COLOR_PRIMARY_SOFT : ThemeUtils.COLOR_BG_CARD);
+        btn.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(hover ? ThemeUtils.COLOR_PRIMARY : ThemeUtils.COLOR_BORDER, 1),
+                BorderFactory.createEmptyBorder(12, 16, 12, 16)));
+    }
+
+    private void openFeature(String title) {
+        switch (title) {
+            case "数据源": openDataSourceDialog(); break;
+            case "结构对比": openComparisonDialog(); break;
+            case "数据同步": openDataSyncDialog(); break;
+            case "SQL执行": openScriptRunnerDialog(); break;
+            case "数据库巡检": openCheckModelDialog(); break;
+            case "数据库备份": openSshBackupDialog(); break;
+            case "数据质量": openQualitySummaryDialog(); break;
+            default: break;
+        }
     }
 
     // ---- 底部状态栏 ----

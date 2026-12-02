@@ -101,12 +101,22 @@ public final class ExternalConfigUtils {
      */
     private static String resolveConfigDir() {
         File jarDir = jarDirIfAny();
+        File userConf = new File(System.getProperty("user.dir"), "conf");
+
+        // 1) jar 同级已有 conf/（分发包、.app/.exe）：优先使用
         if (jarDir != null) {
             File jarConf = new File(jarDir, "conf");
             if (jarConf.isDirectory()) return withTrailingSep(jarConf);
         }
-        // 软件目录无 conf：使用当前目录，启动时由 exportBundledDefaults() 从包内复制默认配置
-        return withTrailingSep(new File(System.getProperty("user.dir"), "conf"));
+        // 2) 当前目录已有 conf/（开发时 java -jar target/xxx.jar 从项目根启动）
+        if (userConf.isDirectory()) return withTrailingSep(userConf);
+        // 3) 都没有：在 jar 同创建（.app/.exe 从 Finder/开始菜单启动时 user.dir 是 / 或系统目录，
+        //    不能把配置写到那里；安装目录不可写时再退回当前目录）
+        if (jarDir != null) {
+            File jarConf = new File(jarDir, "conf");
+            if (jarConf.mkdirs()) return withTrailingSep(jarConf);
+        }
+        return withTrailingSep(userConf);
     }
 
     /**
