@@ -63,12 +63,12 @@ public class DataSyncDialog extends BaseDialog {
     // Tab1: Oracle → GaussDB
     private JComboBox<String> cmbSrcOra, cmbTgtGauss;
     private JTextArea taTableMaps;
-    private JRadioButton rbOverwrite, rbAppend;
+    private JRadioButton rbOverwrite, rbDataOverwrite, rbAppend;
 
     // Tab2: MySQL → GaussDB
     private JComboBox<String> cmbSrcMySQL, cmbTgtGaussM2G;
     private JTextArea taTableMapsM2G;
-    private JRadioButton rbOverwriteM2G, rbAppendM2G;
+    private JRadioButton rbOverwriteM2G, rbDataOverwriteM2G, rbAppendM2G;
 
     // 三个同步方向共用的「日常同步表清单」状态，每个方向一份独立清单文件。
     // 注意：BaseDialog 构造器里就会回调 initUI()，此时本类的字段初始化器尚未执行，
@@ -96,7 +96,7 @@ public class DataSyncDialog extends BaseDialog {
     // Tab3: GaussDB → Oracle
     private JComboBox<String> cmbSrcGauss, cmbTgtOra;
     private JTextArea taTableMapsG2O;
-    private JRadioButton rbOverwriteG2O, rbAppendG2O;
+    private JRadioButton rbOverwriteG2O, rbDataOverwriteG2O, rbAppendG2O;
 
     // Tab4: Excel → Oracle
     private JComboBox<String> cmbETO_Ora;
@@ -329,7 +329,7 @@ public class DataSyncDialog extends BaseDialog {
             new EmptyBorder(8, 16, 8, 16)
         ));
 
-        JLabel optTitle = label("目标表已存在时的处理方法", FONT_BOLD, TEXT);
+        JLabel optTitle = label("同步方式", FONT_BOLD, TEXT);
         optCard.add(optTitle, BorderLayout.NORTH);
 
         JPanel optRadioPanel = new JPanel();
@@ -337,12 +337,14 @@ public class DataSyncDialog extends BaseDialog {
         optRadioPanel.setLayout(new BoxLayout(optRadioPanel, BoxLayout.Y_AXIS));
         optRadioPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        rbOverwrite = new JRadioButton("覆盖 — 删除表后重新创建并插入数据（默认）", true);
-        rbAppend = new JRadioButton("追加 — 保留原有数据，仅插入新数据");
+        rbOverwrite = new JRadioButton("表重建 — 删除表后按源端结构重建并全量插入（默认）", true);
+        rbDataOverwrite = new JRadioButton("数据覆盖 — 不建表，先清空目标表，再插入全量数据");
+        rbAppend = new JRadioButton("数据追加 — 不建表、不清空，仅插入目标表中不存在的主键");
         ButtonGroup bg = new ButtonGroup();
         bg.add(rbOverwrite);
+        bg.add(rbDataOverwrite);
         bg.add(rbAppend);
-        for (JRadioButton rb : new JRadioButton[]{rbOverwrite, rbAppend}) {
+        for (JRadioButton rb : new JRadioButton[]{rbOverwrite, rbDataOverwrite, rbAppend}) {
             rb.setFont(FONT_FIELD);
             rb.setBackground(CARD);
             rb.setFocusPainted(false);
@@ -431,7 +433,7 @@ public class DataSyncDialog extends BaseDialog {
             new EmptyBorder(8, 16, 8, 16)
         ));
 
-        JLabel optTitle = label("目标表已存在时的处理方法", FONT_BOLD, TEXT);
+        JLabel optTitle = label("同步方式", FONT_BOLD, TEXT);
         optCard.add(optTitle, BorderLayout.NORTH);
 
         JPanel optRadioPanel = new JPanel();
@@ -439,12 +441,14 @@ public class DataSyncDialog extends BaseDialog {
         optRadioPanel.setLayout(new BoxLayout(optRadioPanel, BoxLayout.Y_AXIS));
         optRadioPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        rbOverwriteM2G = new JRadioButton("覆盖 — 目标表不存在则创建；已存在则删除重建，以 MySQL 源端结构为准（默认）", true);
-        rbAppendM2G = new JRadioButton("追加 — 保留原有数据，仅插入新数据");
+        rbOverwriteM2G = new JRadioButton("表重建 — 删除表后按 MySQL 源端结构重建并全量插入（默认）", true);
+        rbDataOverwriteM2G = new JRadioButton("数据覆盖 — 不建表，先清空目标表，再插入全量数据");
+        rbAppendM2G = new JRadioButton("数据追加 — 不建表、不清空，仅插入目标表中不存在的主键");
         ButtonGroup bg = new ButtonGroup();
         bg.add(rbOverwriteM2G);
+        bg.add(rbDataOverwriteM2G);
         bg.add(rbAppendM2G);
-        for (JRadioButton rb : new JRadioButton[]{rbOverwriteM2G, rbAppendM2G}) {
+        for (JRadioButton rb : new JRadioButton[]{rbOverwriteM2G, rbDataOverwriteM2G, rbAppendM2G}) {
             rb.setFont(FONT_FIELD);
             rb.setBackground(CARD);
             rb.setFocusPainted(false);
@@ -810,7 +814,7 @@ public class DataSyncDialog extends BaseDialog {
             new EmptyBorder(8, 16, 8, 16)
         ));
 
-        JLabel optTitle = label("目标表已存在时的处理方法", FONT_BOLD, TEXT);
+        JLabel optTitle = label("同步方式", FONT_BOLD, TEXT);
         optCard.add(optTitle, BorderLayout.NORTH);
 
         JPanel optRadioPanel = new JPanel();
@@ -818,12 +822,14 @@ public class DataSyncDialog extends BaseDialog {
         optRadioPanel.setLayout(new BoxLayout(optRadioPanel, BoxLayout.Y_AXIS));
         optRadioPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        rbOverwriteG2O = new JRadioButton("覆盖 — 删除表后重新创建并插入数据（默认）", true);
-        rbAppendG2O = new JRadioButton("追加 — 保留原有数据，仅插入新数据");
+        rbOverwriteG2O = new JRadioButton("表重建 — 删除表后按源端结构重建并全量插入（默认）", true);
+        rbDataOverwriteG2O = new JRadioButton("数据覆盖 — 不建表，先清空目标表，再插入全量数据");
+        rbAppendG2O = new JRadioButton("数据追加 — 不建表、不清空，仅插入目标表中不存在的主键");
         ButtonGroup bg = new ButtonGroup();
         bg.add(rbOverwriteG2O);
+        bg.add(rbDataOverwriteG2O);
         bg.add(rbAppendG2O);
-        for (JRadioButton rb : new JRadioButton[]{rbOverwriteG2O, rbAppendG2O}) {
+        for (JRadioButton rb : new JRadioButton[]{rbOverwriteG2O, rbDataOverwriteG2O, rbAppendG2O}) {
             rb.setFont(FONT_FIELD);
             rb.setBackground(CARD);
             rb.setFocusPainted(false);
@@ -1209,7 +1215,8 @@ public class DataSyncDialog extends BaseDialog {
             tgt.buildUrl(), tgt.getUser(), tgt.getPassword(),
             tableSpec
         );
-        if (rbAppend.isSelected()) cmd.add("--append");
+        if (rbDataOverwrite.isSelected()) cmd.add("--overwrite");
+        else if (rbAppend.isSelected()) cmd.add("--append");
         launchProcess(cmd);
     }
 
@@ -1231,7 +1238,8 @@ public class DataSyncDialog extends BaseDialog {
             tgt.buildUrl(), tgt.getUser(), tgt.getPassword(),
             tableSpec
         );
-        if (rbAppendM2G.isSelected()) cmd.add("--append");
+        if (rbDataOverwriteM2G.isSelected()) cmd.add("--overwrite");
+        else if (rbAppendM2G.isSelected()) cmd.add("--append");
         launchProcess(cmd);
     }
 
@@ -1253,7 +1261,8 @@ public class DataSyncDialog extends BaseDialog {
             tgt.buildUrl(), tgt.getUser(), tgt.getPassword(),
             tableSpec
         );
-        if (rbAppendG2O.isSelected()) cmd.add("--append");
+        if (rbDataOverwriteG2O.isSelected()) cmd.add("--overwrite");
+        else if (rbAppendG2O.isSelected()) cmd.add("--append");
         launchProcess(cmd);
     }
 

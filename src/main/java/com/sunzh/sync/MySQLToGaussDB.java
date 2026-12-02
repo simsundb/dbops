@@ -47,7 +47,16 @@ public class MySQLToGaussDB {
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     // ── 运行模式 ──────────────────────────────────────────────
-    private boolean appendMode = false;   // true = 追加模式，不建表
+    private enum Mode {
+        /** 表重建：删除目标表后按源端结构重建，再全量导入。 */
+        REBUILD,
+        /** 数据覆盖：不建表，先 TRUNCATE 目标表，再全量导入。 */
+        OVERWRITE_DATA,
+        /** 数据追加：不建表、不清空，仅插入目标表中不存在的主键（并跳过源端重复主键）。 */
+        APPEND
+    }
+
+    private Mode mode = Mode.REBUILD;
 
     public static void main(String[] args) throws Exception {
         ConsoleEncoding.configureUtf8();
@@ -67,7 +76,7 @@ public class MySQLToGaussDB {
 
         log("========================================");
         log("  MySQL -> GaussDB 表同步工具");
-        log("  模式: " + (appendMode ? "追加 (APPEND)" : "覆盖 (RECREATE)"));
+        log("  模式: " + modeLabel());
         log("========================================");
         log("源端: " + pa.srcUrl);
         log("目标: " + pa.tgtUrl);
@@ -117,6 +126,9 @@ public class MySQLToGaussDB {
                         log("MySQL 实际表名: " + srcTable.qualifiedName);
                     }
                     List<ColInfo> columns = new ArrayList<>(srcTable.columns);
+                    // 增量补充模式：目标主键在 columns 中的下标 + 目标已有主键集合
+                    List<Integer> pkIndexes = Collections.emptyList();
+                    Set<String> existingKeys = null;
                     for (ColInfo col : columns) {
                         String extra = "";
                         if (col.autoIncrement) extra += "  [auto_increment]";
@@ -128,7 +140,7 @@ public class MySQLToGaussDB {
                     log("共 " + columns.size() + " 列");
 
                     // ── 3. 覆盖模式：建表逻辑（自动覆盖） ──────────
-                    if (!appendMode) {
+                    if (mode == Mode.REBUILD) {
                         String createDdl = buildCreateGaussDdl(gaussTable, columns);
                         log("");
                         log("--- GaussDB 建表 DDL ---");
@@ -161,23 +173,39 @@ public class MySQLToGaussDB {
                             }
                         }
                     } else {
-                        // ── 追加模式：仅检查目标表是否存在 ──────
+                        // ── 清空重灌 / 增量补充：都不建表，目标表必须已存在 ──────
                         log("");
-                        log("--- 追加模式：跳过建表，检查目标表是否存在 ---");
+                        log("--- " + modeLabel() + "：跳过建表，检查目标表是否存在 ---");
                         if (!tableExistsInGaussdb(tgtConn, gaussTable)) {
-                            log("ERROR: 追加模式下目标表 " + gaussTable + " 不存在, 跳过");
+                            log("ERROR: " + modeLabel() + " 模式下目标表 " + gaussTable + " 不存在, 跳过");
                             failCount++;
                             continue;
                         }
-                        log(">>> 目标表 " + gaussTable + " 已存在，将追加数据 <<<");
+                        log(">>> 目标表 " + gaussTable + " 已存在 <<<");
 
-                        // 追加模式下按 GaussDB 目标表的实际列顺序对齐
+                        // 按 GaussDB 目标表的实际列顺序对齐
                         List<ColInfo> gaussCols = readGaussTableColumns(tgtConn, gaussTable);
                         if (gaussCols.isEmpty()) {
                             log("WARNING: 无法读取 GaussDB 表 " + gaussTable + " 的列信息，将按 MySQL 列结构插入");
                         } else {
                             log("GaussDB 目标表共 " + gaussCols.size() + " 列");
                             columns = alignColumnsForAppend(columns, gaussCols);
+                        }
+
+                        if (mode == Mode.OVERWRITE_DATA) {
+                            try (Statement stmt = tgtConn.createStatement()) {
+                                stmt.execute("TRUNCATE TABLE " + quoteIdent(gaussTable));
+                            }
+                            log(">>> 已清空目标表 " + gaussTable + "，准备全量导入 <<<");
+                        } else {
+                            // 增量补充：预加载目标表已有主键，等价于逐行 NOT EXISTS，但只查一次库
+                            pkIndexes = primaryKeyIndexes(tgtConn, gaussTable, columns);
+                            if (pkIndexes.isEmpty()) {
+                                log("WARNING: 目标表 " + gaussTable + " 未识别到主键，增量模式将退化为全量插入");
+                            } else {
+                                existingKeys = loadTargetKeys(tgtConn, gaussTable, columns, pkIndexes);
+                                log(">>> 目标表已有主键 " + existingKeys.size() + " 条，仅插入不存在的行 <<<");
+                            }
                         }
                     }
 
@@ -189,6 +217,7 @@ public class MySQLToGaussDB {
                     String insertSql = buildInsertSql(gaussTable, columns);
                     long okRows = 0;
                     long badRows = 0;
+                    long skippedRows = 0;
                     long rowNo = 0;
 
                     // MySQL 流式读取：forward-only + fetchSize=Integer.MIN_VALUE，
@@ -205,7 +234,15 @@ public class MySQLToGaussDB {
 
                             while (rs.next()) {
                                 rowNo++;
-                                batch.add(readRow(rs, columns));
+                                Object[] row = readRow(rs, columns);
+                                if (existingKeys != null && !pkIndexes.isEmpty()) {
+                                    String key = rowKey(row, pkIndexes);
+                                    if (!existingKeys.add(key)) {   // 目标已存在或源端重复
+                                        skippedRows++;
+                                        continue;
+                                    }
+                                }
+                                batch.add(row);
                                 if (batch.size() >= BATCH_SIZE) {
                                     long[] r = flushBatch(tgtConn, pstmt, batch, columns, mysqlTable,
                                             rowNo - batch.size() + 1, committed, tableStart);
@@ -230,6 +267,7 @@ public class MySQLToGaussDB {
                     log("");
                     log("  [" + (ti + 1) + "/" + pa.mappings.size() + "] " + mysqlTable + " 完成: "
                             + okRows + " 行成功" + (badRows > 0 ? ", " + badRows + " 行失败(明细见上方日志)" : "")
+                            + (skippedRows > 0 ? ", 跳过已存在 " + skippedRows + " 行" : "")
                             + ", 耗时 " + Duration.between(tableStart, LocalDateTime.now()).toString().substring(2));
                     succCount++;
 
@@ -252,7 +290,7 @@ public class MySQLToGaussDB {
             log("========================================");
             log("  全部同步完成");
             log("========================================");
-            log("  模式:      " + (appendMode ? "追加 (APPEND)" : "覆盖 (RECREATE)"));
+            log("  模式:      " + modeLabel());
             log("  总表数:    " + pa.mappings.size());
             log("  成功:      " + succCount);
             log("  失败:      " + failCount);
@@ -313,14 +351,22 @@ public class MySQLToGaussDB {
 
         for (String arg : args) {
             // 只把已知标志当开关：密码等位置参数可能恰好以 "--" 开头
-            if ("--append".equalsIgnoreCase(arg)) {
-                flags.add(arg.toLowerCase(Locale.ROOT));
+            String lower = arg.toLowerCase(Locale.ROOT);
+            if ("--rebuild".equals(lower) || "--overwrite".equals(lower) || "--append".equals(lower)
+                    || "--truncate".equals(lower) || "--incremental".equals(lower)) {
+                flags.add(lower);
             } else {
                 positional.add(arg);
             }
         }
 
-        appendMode = flags.contains("--append");
+        if (flags.contains("--append") || flags.contains("--incremental")) {
+            mode = Mode.APPEND;
+        } else if (flags.contains("--overwrite") || flags.contains("--truncate")) {
+            mode = Mode.OVERWRITE_DATA;
+        } else {
+            mode = Mode.REBUILD;
+        }
 
         if (positional.size() < 7) return null;
 
@@ -362,7 +408,7 @@ public class MySQLToGaussDB {
         log("用法: java -cp \".:lib/*\" MySQLToGaussDB \\");
         log("        <源URL> <源用户> <源密码> \\");
         log("        <目标URL> <目标用户> <目标密码> \\");
-        log("        <表映射...> [--append]");
+        log("        <表映射...> [--overwrite | --append]");
         log("");
         log("参数说明:");
         log("  源URL             MySQL JDBC 连接地址");
@@ -380,7 +426,10 @@ public class MySQLToGaussDB {
         log("  多表逗号分隔:  A,B:NEW_B,C:ANOTHER_C");
         log("");
         log("可选标志:");
-        log("  --append      追加模式：不建表，直接向已有 GaussDB 表追加数据");
+        log("  --overwrite   数据覆盖：不建表，先清空目标表，再插入全量数据");
+        log("  --append      数据追加：不建表、不清空，只插入目标表中不存在的主键");
+        log("  （默认）      表重建：删除表后按源端结构重建并全量插入");
+        log("  --truncate / --incremental 为上述两种模式的旧别名");
         log("");
         log("完整示例:");
         log("  java -cp \".:lib/*\" MySQLToGaussDB \\");
@@ -555,6 +604,94 @@ public class MySQLToGaussDB {
         }
 
         return aligned;
+    }
+
+    /** 读取目标 GaussDB 表的主键列名（小写）。 */
+    private List<String> readGaussPrimaryKeyColumns(Connection conn, String tableName) throws SQLException {
+        List<String> pk = new ArrayList<>();
+        String sql =
+            "SELECT kcu.column_name " +
+            "FROM information_schema.table_constraints tc " +
+            "JOIN information_schema.key_column_usage kcu " +
+            "  ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema " +
+            "WHERE tc.constraint_type = 'PRIMARY KEY' " +
+            "  AND tc.table_schema = current_schema() AND tc.table_name = ? " +
+            "ORDER BY kcu.ordinal_position";
+        try (PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1, tableName);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) {
+                    pk.add(rs.getString(1).toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        return pk;
+    }
+
+    /** 主键列在（已对齐的）插入列列表中的下标。 */
+    private List<Integer> primaryKeyIndexes(Connection conn, String tableName, List<ColInfo> columns)
+            throws SQLException {
+        List<String> pkNames = readGaussPrimaryKeyColumns(conn, tableName);
+        List<Integer> indexes = new ArrayList<>();
+        for (String pk : pkNames) {
+            for (int i = 0; i < columns.size(); i++) {
+                if (columns.get(i).gaussName.equalsIgnoreCase(pk)) {
+                    indexes.add(i);
+                    break;
+                }
+            }
+        }
+        return indexes;
+    }
+
+    /** 预加载目标表已有主键，客户端做 NOT EXISTS 判断（只查一次库，避免逐行 round trip）。 */
+    private Set<String> loadTargetKeys(Connection conn, String tableName, List<ColInfo> columns,
+                                       List<Integer> pkIndexes) throws SQLException {
+        StringBuilder sql = new StringBuilder("SELECT ");
+        for (int i = 0; i < pkIndexes.size(); i++) {
+            if (i > 0) sql.append(", ");
+            sql.append(quoteIdent(columns.get(pkIndexes.get(i)).gaussName));
+        }
+        sql.append(" FROM ").append(quoteIdent(tableName));
+
+        Set<String> keys = new HashSet<>();
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql.toString())) {
+            while (rs.next()) {
+                String[] values = new String[pkIndexes.size()];
+                for (int i = 0; i < values.length; i++) {
+                    values[i] = rs.getString(i + 1);
+                }
+                keys.add(joinKey(values));
+            }
+        }
+        return keys;
+    }
+
+    private static String rowKey(Object[] row, List<Integer> pkIndexes) {
+        String[] values = new String[pkIndexes.size()];
+        for (int i = 0; i < values.length; i++) {
+            Object v = row[pkIndexes.get(i)];
+            values[i] = v instanceof byte[] ? new String((byte[]) v) : (v == null ? null : String.valueOf(v));
+        }
+        return joinKey(values);
+    }
+
+    private static String joinKey(String[] values) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < values.length; i++) {
+            if (i > 0) sb.append('\u0001');
+            sb.append(values[i] == null ? "\u0000NULL" : values[i]);
+        }
+        return sb.toString();
+    }
+
+    private String modeLabel() {
+        switch (mode) {
+            case OVERWRITE_DATA: return "数据覆盖 (TRUNCATE)";
+            case APPEND:         return "数据追加 (NOT EXISTS)";
+            default:             return "表重建 (REBUILD)";
+        }
     }
 
     // ═══════════════════════════════════════════════════════════

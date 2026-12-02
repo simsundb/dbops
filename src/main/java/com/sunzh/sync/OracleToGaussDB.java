@@ -62,7 +62,16 @@ public class OracleToGaussDB {
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     // ── 运行模式 ──────────────────────────────────────────────
-    private boolean appendMode  = false;   // true = 追加模式，不建表
+    private enum Mode {
+        /** 表重建：删除目标表后按源端结构重建，再全量导入。 */
+        REBUILD,
+        /** 数据覆盖：不建表，先 TRUNCATE 目标表，再全量导入。 */
+        OVERWRITE_DATA,
+        /** 数据追加：不建表、不清空，仅插入目标表中不存在的主键。 */
+        APPEND
+    }
+
+    private Mode mode = Mode.REBUILD;
 
     public static void main(String[] args) throws Exception {
         ConsoleEncoding.configureUtf8();
@@ -82,7 +91,7 @@ public class OracleToGaussDB {
 
         log("========================================");
         log("  Oracle -> GaussDB 表同步工具 v3");
-        log("  模式: " + (appendMode ? "追加 (APPEND)" : "覆盖 (RECREATE)"));
+        log("  模式: " + modeLabel());
         log("========================================");
         log("源端: " + pa.srcUrl);
         log("目标: " + pa.tgtUrl);
@@ -120,6 +129,9 @@ public class OracleToGaussDB {
                     // ── 2. 读取 Oracle 表结构 ──────────────────
                     log("--- 读取 Oracle 表结构 (" + oraTable + ") ---");
                     List<ColInfo> columns = readTableColumns(srcConn, oraTable);
+                    // 数据追加模式：目标主键在 columns 中的下标 + 目标已有主键集合
+                    List<Integer> pkIndexes = Collections.emptyList();
+                    Set<String> existingKeys = null;
                     if (columns.isEmpty()) {
                         log("ERROR: 表 " + oraTable + " 不存在或无列信息, 跳过");
                         failCount++;
@@ -131,7 +143,7 @@ public class OracleToGaussDB {
                     log("共 " + columns.size() + " 列");
 
                     // ── 3. 覆盖模式：建表逻辑（自动覆盖） ──────────
-                    if (!appendMode) {
+                    if (mode == Mode.REBUILD) {
                         String createDdl = buildCreateGaussDdl(gaussTable, columns);
                         log("");
                         log("--- GaussDB 建表 DDL ---");
@@ -163,29 +175,41 @@ public class OracleToGaussDB {
                             }
                         }
                     } else {
-                        // ── 追加模式：仅检查目标表是否存在 ──────
+                        // ── 数据覆盖 / 数据追加：都不建表，目标表必须已存在 ──────
                         log("");
-                        log("--- 追加模式：跳过建表，检查目标表是否存在 ---");
-                        boolean tableExists = tableExistsInGaussdb(tgtConn, gaussTable);
-                        if (!tableExists) {
-                            log("ERROR: 追加模式下目标表 " + gaussTable + " 不存在, 跳过");
+                        log("--- " + modeLabel() + "：跳过建表，检查目标表是否存在 ---");
+                        if (!tableExistsInGaussdb(tgtConn, gaussTable)) {
+                            log("ERROR: " + modeLabel() + " 模式下目标表 " + gaussTable + " 不存在, 跳过");
                             failCount++;
                             continue;
                         }
-                        log(">>> 目标表 " + gaussTable + " 已存在，将追加数据 <<<");
+                        log(">>> 目标表 " + gaussTable + " 已存在 <<<");
 
-                        // 追加模式下也检查 Oracle 和目标表的列兼容性
                         List<ColInfo> gaussCols = readGaussTableColumns(tgtConn, gaussTable);
                         if (gaussCols.isEmpty()) {
                             log("WARNING: 无法读取 GaussDB 表 " + gaussTable + " 的列信息，将按 Oracle 列结构插入");
                         } else {
                             log("GaussDB 目标表共 " + gaussCols.size() + " 列");
-                            // 按 GaussDB 实际列顺序调整插入（列名按小写匹配）
                             columns = alignColumnsForAppend(columns, gaussCols);
                             if (columns == null) {
                                 log("ERROR: Oracle 与 GaussDB 列不兼容, 跳过");
                                 failCount++;
                                 continue;
+                            }
+                        }
+
+                        if (mode == Mode.OVERWRITE_DATA) {
+                            try (Statement stmt = tgtConn.createStatement()) {
+                                stmt.execute("TRUNCATE TABLE " + gaussTable);
+                            }
+                            log(">>> 已清空目标表 " + gaussTable + "，准备全量导入 <<<");
+                        } else {
+                            pkIndexes = primaryKeyIndexes(tgtConn, gaussTable, columns);
+                            if (pkIndexes.isEmpty()) {
+                                log("WARNING: 目标表 " + gaussTable + " 未识别到主键，数据追加将退化为全量插入");
+                            } else {
+                                existingKeys = loadTargetKeys(tgtConn, gaussTable, columns, pkIndexes);
+                                log(">>> 目标表已有主键 " + existingKeys.size() + " 条，仅插入不存在的行 <<<");
                             }
                         }
                     }
@@ -197,6 +221,7 @@ public class OracleToGaussDB {
                     String selectSql = buildSelectSql(oraTable, columns);
                     String insertSql = buildInsertSql(gaussTable, columns);
                     long count = 0;
+                    long skippedRows = 0;
 
                     try (Statement srcStmt = srcConn.createStatement();
                          PreparedStatement pstmt = tgtConn.prepareStatement(insertSql)) {
@@ -205,6 +230,11 @@ public class OracleToGaussDB {
 
                         try (ResultSet rs = srcStmt.executeQuery(selectSql)) {
                             while (rs.next()) {
+                                if (existingKeys != null && !pkIndexes.isEmpty()
+                                        && !existingKeys.add(resultSetKey(rs, pkIndexes))) {
+                                    skippedRows++;
+                                    continue;
+                                }
                                 for (int i = 0; i < columns.size(); i++) {
                                     setParamByType(pstmt, i + 1, rs, columns.get(i));
                                 }
@@ -229,8 +259,9 @@ public class OracleToGaussDB {
 
                     totalRows += count;
                     log("");
-                    log("  [" + (ti + 1) + "/" + pa.mappings.size() + "] " + oraTable + " 完成: " + count + " 行, 耗时 " +
-                            Duration.between(tableStart, LocalDateTime.now()).toString().substring(2));
+                    log("  [" + (ti + 1) + "/" + pa.mappings.size() + "] " + oraTable + " 完成: " + count + " 行成功"
+                            + (skippedRows > 0 ? ", 跳过已存在 " + skippedRows + " 行" : "")
+                            + ", 耗时 " + Duration.between(tableStart, LocalDateTime.now()).toString().substring(2));
                     succCount++;
 
                 } catch (Exception e) {
@@ -251,7 +282,7 @@ public class OracleToGaussDB {
             log("========================================");
             log("  全部同步完成");
             log("========================================");
-            log("  模式:      " + (appendMode ? "追加 (APPEND)" : "覆盖 (RECREATE)"));
+            log("  模式:      " + modeLabel());
             log("  总表数:    " + pa.mappings.size());
             log("  成功:      " + succCount);
             log("  失败:      " + failCount);
@@ -312,8 +343,14 @@ public class OracleToGaussDB {
             }
         }
 
-        // 处理标志
-        appendMode = flags.contains("--append");
+        // 处理模式标志（--append 为数据追加，其余为旧别名）
+        if (flags.contains("--append") || flags.contains("--incremental")) {
+            mode = Mode.APPEND;
+        } else if (flags.contains("--overwrite") || flags.contains("--truncate")) {
+            mode = Mode.OVERWRITE_DATA;
+        } else {
+            mode = Mode.REBUILD;
+        }
 
         if (positional.size() < 7) return null;
 
@@ -371,7 +408,10 @@ public class OracleToGaussDB {
         log("  多表逗号分隔:  A,B:NEW_B,C:ANOTHER_C");
         log("");
         log("可选标志:");
-        log("  --append      追加模式：不建表，直接向已有 GaussDB 表追加数据");
+        log("  --overwrite   数据覆盖：不建表，先清空目标表，再插入全量数据");
+        log("  --append      数据追加：不建表、不清空，只插入目标表中不存在的主键");
+        log("  （默认）      表重建：删除表后按源端结构重建并全量插入");
+        log("  --truncate / --incremental 为上述两种模式的旧别名");
         log("");
         log("完整示例:");
         log("  # 覆盖模式（默认）：同名同步");
@@ -501,6 +541,85 @@ public class OracleToGaussDB {
         }
 
         return aligned;
+    }
+
+    /** 读取目标 GaussDB 表的主键列名（小写）。 */
+    private List<String> readGaussPrimaryKeyColumns(Connection conn, String tableName) throws SQLException {
+        List<String> pk = new ArrayList<>();
+        String sql =
+            "SELECT kcu.column_name " +
+            "FROM information_schema.table_constraints tc " +
+            "JOIN information_schema.key_column_usage kcu " +
+            "  ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema " +
+            "WHERE tc.constraint_type = 'PRIMARY KEY' " +
+            "  AND tc.table_schema = current_schema() AND tc.table_name = ? " +
+            "ORDER BY kcu.ordinal_position";
+        try (PreparedStatement pstmt = conn.prepareStatement(sql)) {
+            pstmt.setString(1, tableName);
+            try (ResultSet rs = pstmt.executeQuery()) {
+                while (rs.next()) pk.add(rs.getString(1).toLowerCase(Locale.ROOT));
+            }
+        }
+        return pk;
+    }
+
+    private List<Integer> primaryKeyIndexes(Connection conn, String tableName, List<ColInfo> columns)
+            throws SQLException {
+        List<Integer> indexes = new ArrayList<>();
+        for (String pk : readGaussPrimaryKeyColumns(conn, tableName)) {
+            for (int i = 0; i < columns.size(); i++) {
+                if (columns.get(i).gaussName.equalsIgnoreCase(pk)) {
+                    indexes.add(i);
+                    break;
+                }
+            }
+        }
+        return indexes;
+    }
+
+    /** 预加载目标表已有主键，客户端做 NOT EXISTS 判断（只查一次库）。 */
+    private Set<String> loadTargetKeys(Connection conn, String tableName, List<ColInfo> columns,
+                                       List<Integer> pkIndexes) throws SQLException {
+        StringBuilder sql = new StringBuilder("SELECT ");
+        for (int i = 0; i < pkIndexes.size(); i++) {
+            if (i > 0) sql.append(", ");
+            sql.append(columns.get(pkIndexes.get(i)).gaussName);
+        }
+        sql.append(" FROM ").append(tableName);
+
+        Set<String> keys = new HashSet<>();
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql.toString())) {
+            while (rs.next()) {
+                String[] values = new String[pkIndexes.size()];
+                for (int i = 0; i < values.length; i++) values[i] = rs.getString(i + 1);
+                keys.add(joinKey(values));
+            }
+        }
+        return keys;
+    }
+
+    private static String resultSetKey(ResultSet rs, List<Integer> pkIndexes) throws SQLException {
+        String[] values = new String[pkIndexes.size()];
+        for (int i = 0; i < values.length; i++) values[i] = rs.getString(pkIndexes.get(i) + 1);
+        return joinKey(values);
+    }
+
+    private static String joinKey(String[] values) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < values.length; i++) {
+            if (i > 0) sb.append('\u0001');
+            sb.append(values[i] == null ? "\u0000NULL" : values[i]);
+        }
+        return sb.toString();
+    }
+
+    private String modeLabel() {
+        switch (mode) {
+            case OVERWRITE_DATA: return "数据覆盖 (TRUNCATE)";
+            case APPEND:         return "数据追加 (NOT EXISTS)";
+            default:             return "表重建 (REBUILD)";
+        }
     }
 
     // ═══════════════════════════════════════════════════════════
