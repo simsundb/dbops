@@ -44,7 +44,12 @@ public class InspectionService {
                 String sql = (String) item.get("sql");
 
                 if (sqlFile != null && !sqlFile.trim().isEmpty()) {
-                    Path filePath = queryDir.toPath().resolve(sqlFile);
+                    // 兼容两种写法：sqlFile: "01.gsi_check.sql" 与 sqlFile: "query/01.gsi_check.sql"。
+                    // queryDir 已经指向 conf/inspection/query/，带前缀时会拼成 query/query/... 导致找不到文件。
+                    String sqlName = sqlFile.trim().replace('\\', '/');
+                    while (sqlName.startsWith("./")) sqlName = sqlName.substring(2);
+                    if (sqlName.startsWith("query/")) sqlName = sqlName.substring("query/".length());
+                    Path filePath = queryDir.toPath().resolve(sqlName);
                     try {
                         if (Files.exists(filePath)) {
                             // 自动识别编码（UTF-8/GBK），避免 SQL 注释/内容乱码
@@ -52,7 +57,7 @@ public class InspectionService {
                         } else {
                             // 文件不在外部 query 目录：先从 classpath (JAR 内 resources/query/) 复制到外部目录再读，
                             // 这样用户可编辑 conf/inspection/query/*.sql
-                            InputStream sqlIn = getClass().getResourceAsStream("/query/" + sqlFile);
+                            InputStream sqlIn = getClass().getResourceAsStream("/query/" + sqlName);
                             if (sqlIn != null) {
                                 Files.createDirectories(queryDir.toPath());
                                 Files.copy(sqlIn, filePath, StandardCopyOption.REPLACE_EXISTING);
@@ -60,7 +65,7 @@ public class InspectionService {
                                 sqlIn.close();
                                 sql = EncodingUtils.readText(filePath.toFile());
                             } else {
-                                LOGGER.log(Level.WARNING, "SQL 文件不存在（外部目录和 classpath 均未找到）: " + sqlFile + "，任务: " + desc);
+                                LOGGER.log(Level.WARNING, "SQL 文件不存在（外部目录和 classpath 均未找到）: " + sqlName + "，任务: " + desc);
                                 continue;
                             }
                         }
