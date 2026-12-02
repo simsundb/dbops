@@ -51,6 +51,23 @@ if [ -d "$ROOT/conf" ]; then
   echo "已打包当前 conf/（含数据源配置）"
 fi
 
+# 巡检配置与 SQL：项目根的 config.yaml / query/ 是最新维护版，
+# 覆盖到安装包的 conf/inspection/ 下（应用实际读取的位置）
+APP_CONF="$DIST/$APP_NAME.app/Contents/app/conf"
+mkdir -p "$APP_CONF/inspection"
+if [ -f "$ROOT/config.yaml" ]; then
+  cp "$ROOT/config.yaml" "$APP_CONF/inspection/config.yaml"
+  echo "已打包最新 config.yaml"
+fi
+if [ -d "$ROOT/query" ]; then
+  # 以项目根 query/ 为准整体替换，避免打进旧版本残留的 SQL
+  rm -rf "$APP_CONF/inspection/query"
+  mkdir -p "$APP_CONF/inspection/query"
+  cp -R "$ROOT/query/." "$APP_CONF/inspection/query/"
+  echo "已打包最新 query/（$(/bin/ls "$ROOT/query" | wc -l | tr -d ' ') 个文件）"
+fi
+find "$APP_CONF/inspection" -name .DS_Store -delete
+
 echo "[4/4] 生成 .dmg"
 jpackage --type dmg \
   --name "$APP_NAME" --app-version "$APP_VERSION" \

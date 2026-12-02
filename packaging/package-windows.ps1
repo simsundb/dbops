@@ -45,6 +45,22 @@ if (Test-Path "conf") {
     Write-Host "已打包当前 conf\（含数据源配置）"
 }
 
+# 巡检配置与 SQL：项目根的 config.yaml / query\ 是最新维护版，
+# 覆盖到安装包的 conf\inspection\ 下（应用实际读取的位置）
+$AppConf = "$Dist\$AppName\conf"
+New-Item -ItemType Directory -Force "$AppConf\inspection" | Out-Null
+if (Test-Path "config.yaml") {
+    Copy-Item -Force "config.yaml" "$AppConf\inspection\config.yaml"
+    Write-Host "已打包最新 config.yaml"
+}
+if (Test-Path "query") {
+    # 以项目根 query\ 为准整体替换，避免打进旧版本残留的 SQL
+    Remove-Item -Recurse -Force "$AppConf\inspection\query" -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force "$AppConf\inspection\query" | Out-Null
+    Copy-Item -Recurse -Force "query\*" "$AppConf\inspection\query\"
+    Write-Host "已打包最新 query\"
+}
+
 Write-Host "[3/3] 生成 MSI（仅在安装 WiX Toolset 3 时）"
 if ((Get-Command candle -ErrorAction SilentlyContinue) -and (Get-Command light -ErrorAction SilentlyContinue)) {
     jpackage --type msi `
