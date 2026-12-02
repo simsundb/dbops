@@ -471,7 +471,7 @@ public class DataSyncDialog extends BaseDialog {
         return b;
     }
 
-    /** 读取三个方向的日常清单；表映射为空时默认带上清单内容（MySQL 方向首次即 4 张核心表）。 */
+    /** 读取三个方向的日常清单；表映射为空时默认带上清单内容（MySQL 方向首次即 6 张核心表）。 */
     private void loadSyncTables() {
         for (SyncListState st : syncLists.values()) {
             List<String> tables = SyncTableStore.load(st.kind);
