@@ -6,6 +6,8 @@ import com.sunzh.ui.BaseDialog;
 import com.sunzh.utils.SvgIconUtils;
 
 import javax.swing.*;
+import javax.swing.table.AbstractTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.border.*;
 import java.awt.*;
 import java.awt.event.*;
@@ -63,8 +65,29 @@ public class DataSyncDialog extends BaseDialog {
     private JComboBox<String> cmbSrcMySQL, cmbTgtGaussM2G;
     private JTextArea taTableMapsM2G;
     private JRadioButton rbOverwriteM2G, rbAppendM2G;
-    private DefaultListModel<String> syncTableModel;
-    private JList<String> syncTableList;
+
+    // 三个同步方向共用的「日常同步表清单」状态，每个方向一份独立清单文件。
+    // 注意：BaseDialog 构造器里就会回调 initUI()，此时本类的字段初始化器尚未执行，
+    // 所以 syncLists 必须在 initUI() 开头创建，不能写成字段初始化表达式。
+    private Map<SyncTableStore.Kind, SyncListState> syncLists;
+    private JTable managerTable;              // 仅「管理清单」弹窗打开期间非空
+    private SyncListState managerState;       // 管理弹窗当前操作的清单
+
+    /** 单个同步方向的清单状态：模型 + 摘要标签 + 对应的表映射输入框。 */
+    private static final class SyncListState {
+        final SyncTableStore.Kind kind;
+        final DefaultListModel<String> model = new DefaultListModel<>();
+        JTextArea mappingArea;
+        JLabel summary;
+
+        SyncListState(SyncTableStore.Kind kind) {
+            this.kind = kind;
+        }
+
+        List<String> tables() {
+            return Collections.list(model.elements());
+        }
+    }
 
     // Tab3: GaussDB → Oracle
     private JComboBox<String> cmbSrcGauss, cmbTgtOra;
@@ -84,13 +107,18 @@ public class DataSyncDialog extends BaseDialog {
         // 表映射输入框需要更多纵向空间：在 BaseDialog 默认窗口高度基础上进一步加高（屏幕允许范围内）。
         // 本对话框下方有执行日志面板，加高窗口能让上方表映射输入框显示更多行、内容整体下移。
         Dimension scr = Toolkit.getDefaultToolkit().getScreenSize();
-        int h = Math.min(850, scr.height - 40);
+        int h = Math.min(920, scr.height - 40);
         setSize(1200, h);
         setLocationRelativeTo(owner);
     }
 
     @Override
     protected void initUI() {
+        // 必须先于 createTabPane()：BaseDialog 构造器回调 initUI 时字段初始化器还没跑
+        syncLists = new EnumMap<>(SyncTableStore.Kind.class);
+        for (SyncTableStore.Kind kind : SyncTableStore.Kind.values()) {
+            syncLists.put(kind, new SyncListState(kind));
+        }
         mainContentPanel.setLayout(new BorderLayout(0, 0));
         mainContentPanel.setBackground(BG);
 
@@ -108,9 +136,9 @@ public class DataSyncDialog extends BaseDialog {
             public void componentResized(java.awt.event.ComponentEvent e) {
                 if (!dividerInitialized && splitPane.getHeight() > 200) {
                     dividerInitialized = true;
-                    // 默认日志高约 320px（用户要求扩大执行日志）；小屏时日志不低于 160px。
+                    // 默认日志高约 260px；小屏时日志不低于 160px，剩余空间留给表映射与选项。
                     // 想调整可拖动分隔条（表映射行有最小高度兜底，不会塌成一条缝）。
-                    splitPane.setDividerLocation(Math.max(splitPane.getHeight() - 320, 160));
+                    splitPane.setDividerLocation(Math.max(splitPane.getHeight() - 260, 160));
                 }
             }
         });
@@ -158,6 +186,77 @@ public class DataSyncDialog extends BaseDialog {
         return tabs;
     }
 
+    /** 表映射卡片（三个同步方向共用，保证布局与清单入口完全一致）。 */
+    private JPanel buildMapCard(SyncTableStore.Kind kind) {
+        SyncListState st = syncLists.get(kind);
+
+        JPanel mapCard = new JPanel(new BorderLayout(0, 6));
+        mapCard.setBackground(CARD);
+        mapCard.setBorder(new CompoundBorder(
+            new LineBorder(BORDER, 1, true),
+            new EmptyBorder(12, 18, 14, 18)
+        ));
+        // 最低高度兜底：日志被拖大或窗口很矮时，表映射输入框也不会塌成一条缝
+        mapCard.setMinimumSize(new Dimension(0, 135));
+
+        // 头部：左侧标题/格式说明，右侧日常同步表清单的载入与管理入口
+        JPanel mapHeader = new JPanel(new BorderLayout(12, 0));
+        mapHeader.setOpaque(false);
+
+        JPanel titleBox = new JPanel();
+        titleBox.setOpaque(false);
+        titleBox.setLayout(new BoxLayout(titleBox, BoxLayout.Y_AXIS));
+        JLabel mapTitle = SvgIconUtils.labelWithFont("table", "表映射", FONT_BOLD, TEXT);
+        mapTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel hint = label("格式: TABLE1,TABLE2  或  OLD:NEW (重命名), 逗号分隔", FONT_SMALL, TEXT_SEC);
+        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
+        titleBox.add(mapTitle);
+        titleBox.add(Box.createVerticalStrut(4));
+        titleBox.add(hint);
+        mapHeader.add(titleBox, BorderLayout.WEST);
+
+        JPanel listActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        listActions.setOpaque(false);
+        st.summary = label("日常清单: " + st.model.size() + " 张", FONT_SMALL, TEXT_SEC);
+        listActions.add(st.summary);
+
+        JButton btnLoadList = compactOutline("载入日常清单");
+        btnLoadList.setToolTipText("把「" + kind.getLabel() + "」日常同步表清单写入下面的表映射框");
+        btnLoadList.addActionListener(e -> loadSyncTablesToMapping(kind));
+        listActions.add(btnLoadList);
+
+        JButton btnManageList = compactOutline("管理清单");
+        btnManageList.setToolTipText("新增 / 修改 / 删除「" + kind.getLabel() + "」日常同步表，清单持久化在 conf/sync/");
+        btnManageList.addActionListener(e -> openSyncTableManager(kind));
+        listActions.add(btnManageList);
+
+        mapHeader.add(listActions, BorderLayout.EAST);
+        mapCard.add(mapHeader, BorderLayout.NORTH);
+
+        JTextArea ta = new JTextArea(18, 80);
+        ta.setFont(FONT_FIELD);
+        ta.setLineWrap(true);
+        ta.setBorder(new CompoundBorder(
+            new LineBorder(BORDER, 1, true),
+            new EmptyBorder(10, 12, 10, 12)
+        ));
+        st.mappingArea = ta;
+        JScrollPane sp = new JScrollPane(ta);
+        sp.setBorder(BorderFactory.createEmptyBorder());
+        sp.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
+        sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        // 期望高度 220px：真实高度由 GridBagLayout 按可用空间分配，这里只影响理想值，
+        // 过大的 preferred 会让压缩缺口变大，导致 mapCard 被挤压得更狠
+        sp.setPreferredSize(new Dimension(920, 220));
+        mapCard.add(sp, BorderLayout.CENTER);
+
+        return mapCard;
+    }
+
+    private JTextArea mappingArea(SyncTableStore.Kind kind) {
+        return syncLists.get(kind).mappingArea;
+    }
+
     // ---------- Tab1: Oracle → GaussDB ----------
     private JPanel buildO2GPanel() {
         JPanel panel = new JPanel(new GridBagLayout());
@@ -203,48 +302,8 @@ public class DataSyncDialog extends BaseDialog {
         gbc.weighty = 1.0;  // 表映射行吸收全部可伸缩垂直空间，最大化输入框
         gbc.insets = new Insets(0, 0, 8, 0);
 
-        JPanel mapCard = new JPanel(new BorderLayout(0, 6));
-        mapCard.setBackground(CARD);
-        mapCard.setBorder(new CompoundBorder(
-            new LineBorder(BORDER, 1, true),
-            new EmptyBorder(12, 18, 14, 18)
-        ));
-        // 最低高度兜底：日志被拖大或窗口很矮时，表映射输入框也不会塌成一条缝
-        mapCard.setMinimumSize(new Dimension(0, 135));
-
-        JPanel mapTopPanel = new JPanel();
-        mapTopPanel.setOpaque(false);
-        mapTopPanel.setLayout(new BoxLayout(mapTopPanel, BoxLayout.Y_AXIS));
-        mapTopPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JLabel mapTitle = SvgIconUtils.labelWithFont("table", "表映射", FONT_BOLD, TEXT);
-        mapTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
-        mapTopPanel.add(mapTitle);
-        mapTopPanel.add(Box.createVerticalStrut(4));
-
-        JLabel hint = label("格式: TABLE1,TABLE2  或  OLD:NEW (重命名), 逗号分隔", FONT_SMALL, TEXT_SEC);
-        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
-        mapTopPanel.add(hint);
-
-        mapCard.add(mapTopPanel, BorderLayout.NORTH);
-
-        taTableMaps = new JTextArea(18, 80);
-        taTableMaps.setFont(FONT_FIELD);
-        taTableMaps.setLineWrap(true);
-        taTableMaps.setBorder(new CompoundBorder(
-            new LineBorder(BORDER, 1, true),
-            new EmptyBorder(10, 12, 10, 12)
-        ));
-        JScrollPane sp = new JScrollPane(taTableMaps);
-        sp.setBorder(BorderFactory.createEmptyBorder());
-        sp.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
-        sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-        // 期望高度 260px：真实高度由 GridBagLayout 按可用空间分配，这里只影响理想值，
-        // 过大的 preferred 会让压缩缺口变大，导致 mapCard 被挤压得更狠
-        sp.setPreferredSize(new Dimension(920, 260));
-        mapCard.add(sp, BorderLayout.CENTER);
-
-        panel.add(mapCard, gbc);
+        panel.add(buildMapCard(SyncTableStore.Kind.ORACLE_TO_GAUSSDB), gbc);
+        taTableMaps = mappingArea(SyncTableStore.Kind.ORACLE_TO_GAUSSDB);
 
         // ---- 行3: 覆盖/追加选项 ----
         gbc.gridy = 2;
@@ -257,8 +316,6 @@ public class DataSyncDialog extends BaseDialog {
             new LineBorder(BORDER, 1, true),
             new EmptyBorder(8, 16, 8, 16)
         ));
-        // 显式最低高度低于内容自然最小值，GridBagLayout 才能按 weighty 分摊压缩
-        optCard.setMinimumSize(new Dimension(0, 76));
 
         JLabel optTitle = label("目标表已存在时的处理方法", FONT_BOLD, TEXT);
         optCard.add(optTitle, BorderLayout.NORTH);
@@ -277,7 +334,7 @@ public class DataSyncDialog extends BaseDialog {
             rb.setFont(FONT_FIELD);
             rb.setBackground(CARD);
             rb.setFocusPainted(false);
-            rb.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
+            rb.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
             rb.setAlignmentX(Component.LEFT_ALIGNMENT);
             optRadioPanel.add(rb);
         }
@@ -347,54 +404,8 @@ public class DataSyncDialog extends BaseDialog {
         gbc.weighty = 1.0;  // 表映射行吸收全部可伸缩垂直空间，最大化输入框
         gbc.insets = new Insets(0, 0, 8, 0);
 
-        JPanel mapCard = new JPanel(new BorderLayout(0, 6));
-        mapCard.setBackground(CARD);
-        mapCard.setBorder(new CompoundBorder(
-            new LineBorder(BORDER, 1, true),
-            new EmptyBorder(12, 18, 14, 18)
-        ));
-        // 最低高度兜底：日志被拖大或窗口很矮时，表映射输入框也不会塌成一条缝
-        mapCard.setMinimumSize(new Dimension(0, 135));
-
-        JPanel mapTopPanel = new JPanel();
-        mapTopPanel.setOpaque(false);
-        mapTopPanel.setLayout(new BoxLayout(mapTopPanel, BoxLayout.Y_AXIS));
-        mapTopPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JLabel mapTitle = SvgIconUtils.labelWithFont("table", "表映射", FONT_BOLD, TEXT);
-        mapTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
-        mapTopPanel.add(mapTitle);
-        mapTopPanel.add(Box.createVerticalStrut(4));
-
-        JLabel hint = label("格式: TABLE1,TABLE2  或  OLD:NEW (重命名), 逗号分隔", FONT_SMALL, TEXT_SEC);
-        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
-        mapTopPanel.add(hint);
-
-        mapCard.add(mapTopPanel, BorderLayout.NORTH);
-
-        taTableMapsM2G = new JTextArea(18, 80);
-        taTableMapsM2G.setFont(FONT_FIELD);
-        taTableMapsM2G.setLineWrap(true);
-        taTableMapsM2G.setBorder(new CompoundBorder(
-            new LineBorder(BORDER, 1, true),
-            new EmptyBorder(10, 12, 10, 12)
-        ));
-        JScrollPane sp = new JScrollPane(taTableMapsM2G);
-        sp.setBorder(BorderFactory.createEmptyBorder());
-        sp.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
-        sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-        // 期望高度 260px：真实高度由 GridBagLayout 按可用空间分配，这里只影响理想值，
-        // 过大的 preferred 会让压缩缺口变大，导致 mapCard 被挤压得更狠
-        sp.setPreferredSize(new Dimension(620, 260));
-
-        // 右侧：日常同步表清单（持久化在 conf/sync/，可增删、可一键载入映射）
-        JPanel mapBody = new JPanel(new BorderLayout(12, 0));
-        mapBody.setOpaque(false);
-        mapBody.add(sp, BorderLayout.CENTER);
-        mapBody.add(buildSyncTablePanel(), BorderLayout.EAST);
-        mapCard.add(mapBody, BorderLayout.CENTER);
-
-        panel.add(mapCard, gbc);
+        panel.add(buildMapCard(SyncTableStore.Kind.MYSQL_TO_GAUSSDB), gbc);
+        taTableMapsM2G = mappingArea(SyncTableStore.Kind.MYSQL_TO_GAUSSDB);
 
         // ---- 行3: 覆盖/追加选项 ----
         gbc.gridy = 2;
@@ -407,8 +418,6 @@ public class DataSyncDialog extends BaseDialog {
             new LineBorder(BORDER, 1, true),
             new EmptyBorder(8, 16, 8, 16)
         ));
-        // 显式最低高度低于内容自然最小值，GridBagLayout 才能按 weighty 分摊压缩
-        optCard.setMinimumSize(new Dimension(0, 76));
 
         JLabel optTitle = label("目标表已存在时的处理方法", FONT_BOLD, TEXT);
         optCard.add(optTitle, BorderLayout.NORTH);
@@ -427,7 +436,7 @@ public class DataSyncDialog extends BaseDialog {
             rb.setFont(FONT_FIELD);
             rb.setBackground(CARD);
             rb.setFocusPainted(false);
-            rb.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
+            rb.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
             rb.setAlignmentX(Component.LEFT_ALIGNMENT);
             optRadioPanel.add(rb);
         }
@@ -452,61 +461,6 @@ public class DataSyncDialog extends BaseDialog {
         return panel;
     }
 
-    // ---------- 日常同步表清单 ----------
-    private JPanel buildSyncTablePanel() {
-        JPanel panel = new JPanel(new BorderLayout(0, 6));
-        panel.setOpaque(false);
-        panel.setPreferredSize(new Dimension(300, 0));
-
-        JPanel head = new JPanel();
-        head.setOpaque(false);
-        head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
-        JLabel title = SvgIconUtils.labelWithFont("table", "日常同步表清单", FONT_BOLD, TEXT);
-        title.setAlignmentX(Component.LEFT_ALIGNMENT);
-        JLabel hint = label("保存于 conf/sync/（可编辑）", FONT_SMALL, TEXT_SEC);
-        hint.setToolTipText("conf/sync/mysql_to_gaussdb_tables.json");
-        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
-        head.add(title);
-        head.add(Box.createVerticalStrut(2));
-        head.add(hint);
-        panel.add(head, BorderLayout.NORTH);
-
-        syncTableModel = new DefaultListModel<>();
-        syncTableList = new JList<>(syncTableModel);
-        syncTableList.setFont(FONT_FIELD);
-        syncTableList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
-        syncTableList.setBackground(Color.WHITE);
-        syncTableList.setBorder(new EmptyBorder(4, 6, 4, 6));
-        syncTableList.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2) loadSyncTablesToMapping();
-            }
-        });
-        JScrollPane listScroll = new JScrollPane(syncTableList);
-        listScroll.setBorder(new LineBorder(BORDER, 1, true));
-        listScroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
-        panel.add(listScroll, BorderLayout.CENTER);
-
-        JPanel btnPanel = new JPanel(new GridLayout(2, 2, 6, 6));
-        btnPanel.setOpaque(false);
-        JButton btnAdd = compactOutline("新增");
-        btnAdd.addActionListener(e -> addSyncTable());
-        JButton btnDel = compactOutline("删除");
-        btnDel.addActionListener(e -> removeSyncTables());
-        JButton btnSaveMap = compactOutline("映射存为清单");
-        btnSaveMap.addActionListener(e -> saveMappingAsSyncTables());
-        JButton btnLoad = compactOutline("载入映射");
-        btnLoad.addActionListener(e -> loadSyncTablesToMapping());
-        btnPanel.add(btnAdd);
-        btnPanel.add(btnDel);
-        btnPanel.add(btnSaveMap);
-        btnPanel.add(btnLoad);
-        panel.add(btnPanel, BorderLayout.SOUTH);
-
-        return panel;
-    }
-
     private JButton compactOutline(String text) {
         JButton b = btnOutline(text);
         b.setFont(FONT_SMALL);
@@ -517,19 +471,153 @@ public class DataSyncDialog extends BaseDialog {
         return b;
     }
 
-    /** 读取日常清单；表映射为空时默认带上清单内容（首次即 3 张核心表）。 */
+    /** 读取三个方向的日常清单；表映射为空时默认带上清单内容（MySQL 方向首次即 4 张核心表）。 */
     private void loadSyncTables() {
-        if (syncTableModel == null || taTableMapsM2G == null) return;
-        List<String> tables = SyncTableStore.load();
-        syncTableModel.clear();
-        for (String t : tables) syncTableModel.addElement(t);
-        if (taTableMapsM2G.getText().trim().isEmpty() && !tables.isEmpty()) {
-            taTableMapsM2G.setText(String.join(", ", tables));
+        for (SyncListState st : syncLists.values()) {
+            List<String> tables = SyncTableStore.load(st.kind);
+            st.model.clear();
+            for (String t : tables) st.model.addElement(t);
+            updateSyncTableSummary(st);
+            if (st.mappingArea != null && st.mappingArea.getText().trim().isEmpty() && !tables.isEmpty()) {
+                st.mappingArea.setText(String.join(", ", tables));
+            }
         }
     }
 
+    private void updateSyncTableSummary(SyncListState st) {
+        if (st.summary != null) {
+            st.summary.setText("日常清单: " + st.model.size() + " 张");
+        }
+    }
+
+    /** 管理清单弹窗的父组件：弹窗打开时用它，避免模态框挡住提示/输入框。 */
+    private Component dialogParent() {
+        return managerTable != null ? managerTable : this;
+    }
+
+    /** 日常同步表清单管理弹窗：在主页面只保留入口，避免挤占表映射空间。 */
+    private void openSyncTableManager(SyncTableStore.Kind kind) {
+        SyncListState st = syncLists.get(kind);
+        managerState = st;
+
+        JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this),
+                kind.getLabel() + " · 日常同步表清单", Dialog.ModalityType.APPLICATION_MODAL);
+        dialog.setLayout(new BorderLayout(0, 8));
+        dialog.getContentPane().setBackground(CARD);
+        ((JComponent) dialog.getContentPane()).setBorder(new EmptyBorder(12, 12, 12, 12));
+
+        JPanel head = new JPanel();
+        head.setOpaque(false);
+        head.setLayout(new BoxLayout(head, BoxLayout.Y_AXIS));
+        JLabel title = SvgIconUtils.labelWithFont("table", kind.getLabel() + " · 日常同步表清单", FONT_BOLD, TEXT);
+        title.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel hint = label("保存于 conf/sync/" + kind.getFileName() + "，可直接编辑", FONT_SMALL, TEXT_SEC);
+        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
+        head.add(title);
+        head.add(Box.createVerticalStrut(3));
+        head.add(hint);
+        dialog.add(head, BorderLayout.NORTH);
+
+        managerTable = new JTable(new AbstractTableModel() {
+            @Override public int getRowCount() { return st.model.size(); }
+            @Override public int getColumnCount() { return 2; }
+            @Override public String getColumnName(int column) {
+                return column == 0 ? "序号" : "表名 / 映射";
+            }
+            @Override public Object getValueAt(int row, int column) {
+                return column == 0 ? String.valueOf(row + 1) : st.model.get(row);
+            }
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        });
+        managerTable.setFont(FONT_FIELD);
+        managerTable.setRowHeight(28);
+        managerTable.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
+        managerTable.setFillsViewportHeight(true);
+        managerTable.setBackground(Color.WHITE);
+        managerTable.setForeground(TEXT);
+        managerTable.setGridColor(new Color(232, 236, 241));
+        managerTable.setShowVerticalLines(false);
+        managerTable.setIntercellSpacing(new Dimension(0, 1));
+        managerTable.getTableHeader().setFont(FONT_BOLD);
+        managerTable.getTableHeader().setBackground(new Color(246, 248, 250));
+        managerTable.getTableHeader().setForeground(TEXT);
+        managerTable.getTableHeader().setPreferredSize(new Dimension(0, 30));
+        managerTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                           boolean hasFocus, int row, int column) {
+                Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+                if (!isSelected) {
+                    c.setBackground(row % 2 == 0 ? Color.WHITE : new Color(249, 250, 252));
+                }
+                setBorder(new EmptyBorder(0, 10, 0, 10));
+                if (column == 0) {
+                    setHorizontalAlignment(SwingConstants.CENTER);
+                    if (!isSelected) setForeground(TEXT_SEC);
+                } else {
+                    setHorizontalAlignment(SwingConstants.LEFT);
+                    if (!isSelected) setForeground(TEXT);
+                }
+                return c;
+            }
+        });
+        managerTable.getColumnModel().getColumn(0).setPreferredWidth(56);
+        managerTable.getColumnModel().getColumn(0).setMaxWidth(56);
+        managerTable.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2 && managerTable.rowAtPoint(e.getPoint()) >= 0) {
+                    loadSyncTablesToMapping(kind);
+                    dialog.dispose();
+                }
+            }
+        });
+        JScrollPane listScroll = new JScrollPane(managerTable);
+        listScroll.setBorder(new LineBorder(BORDER, 1, true));
+        listScroll.getViewport().setBackground(Color.WHITE);
+        dialog.add(listScroll, BorderLayout.CENTER);
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        buttons.setOpaque(false);
+        JButton btnAdd = compactOutline("新增");
+        btnAdd.setToolTipText("往清单里加表，支持逗号分隔多条与 OLD:NEW 映射");
+        btnAdd.addActionListener(e -> addSyncTable());
+        JButton btnEdit = compactOutline("编辑");
+        btnEdit.setToolTipText("修改选中表的名字或 OLD:NEW 映射");
+        btnEdit.addActionListener(e -> editSyncTable());
+        JButton btnDel = compactOutline("删除");
+        btnDel.setToolTipText("删除清单中选中的表（可多选）");
+        btnDel.addActionListener(e -> removeSyncTables());
+        JButton btnSaveMap = compactOutline("用表映射覆盖清单");
+        btnSaveMap.setToolTipText("把当前表映射框的内容保存为清单");
+        btnSaveMap.addActionListener(e -> saveMappingAsSyncTables());
+        JButton btnLoad = compactOutline("载入到表映射");
+        btnLoad.setToolTipText("把清单写入表映射框（替换原内容）");
+        btnLoad.addActionListener(e -> {
+            loadSyncTablesToMapping(kind);
+            dialog.dispose();
+        });
+        JButton btnClose = compactOutline("关闭");
+        btnClose.addActionListener(e -> dialog.dispose());
+        buttons.add(btnAdd);
+        buttons.add(btnEdit);
+        buttons.add(btnDel);
+        buttons.add(btnSaveMap);
+        buttons.add(btnLoad);
+        buttons.add(btnClose);
+        dialog.add(buttons, BorderLayout.SOUTH);
+
+        dialog.setSize(560, 420);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+
+        managerTable = null;
+        managerState = null;
+    }
+
     private void addSyncTable() {
-        String input = JOptionPane.showInputDialog(this,
+        if (managerState == null) return;
+        String input = JOptionPane.showInputDialog(dialogParent(),
                 "输入要加入日常清单的表名（多个用逗号分隔，支持 OLD:NEW）：",
                 "新增同步表", JOptionPane.PLAIN_MESSAGE);
         if (input == null || input.trim().isEmpty()) return;
@@ -538,43 +626,80 @@ public class DataSyncDialog extends BaseDialog {
             warn("没有新增的表（可能已存在）");
             return;
         }
+        fireManagerTableChanged();
+        persistSyncTables();
+    }
+
+    /** 修改选中的一条同步表：改名，或改成 OLD:NEW 映射。 */
+    private void editSyncTable() {
+        if (managerState == null || managerTable == null) return;
+        int index = managerTable.getSelectedRow();
+        if (index < 0) {
+            warn("请先在清单中选择要修改的表");
+            return;
+        }
+        DefaultListModel<String> model = managerState.model;
+        String current = model.get(index);
+        String input = JOptionPane.showInputDialog(dialogParent(),
+                "修改同步表（改名，或改成 OLD:NEW 映射）：", current);
+        if (input == null) return;
+        String value = input.trim();
+        if (value.isEmpty()) {
+            warn("表名不能为空");
+            return;
+        }
+        for (int i = 0; i < model.size(); i++) {
+            if (i != index && model.get(i).equalsIgnoreCase(value)) {
+                warn("清单中已存在相同的表");
+                return;
+            }
+        }
+        if (value.equals(current)) return;
+        model.set(index, value);
+        fireManagerTableChanged();
+        managerTable.setRowSelectionInterval(index, index);
         persistSyncTables();
     }
 
     private int addTablesFromText(String text) {
+        if (managerState == null) return 0;
         int added = 0;
         for (String part : text.split("[,\\n\\r]+")) {
             String t = part.trim();
             if (t.isEmpty() || containsSyncTable(t)) continue;
-            syncTableModel.addElement(t);
+            managerState.model.addElement(t);
             added++;
         }
         return added;
     }
 
     private boolean containsSyncTable(String table) {
-        for (int i = 0; i < syncTableModel.size(); i++) {
-            if (syncTableModel.get(i).equalsIgnoreCase(table)) return true;
+        DefaultListModel<String> model = managerState.model;
+        for (int i = 0; i < model.size(); i++) {
+            if (model.get(i).equalsIgnoreCase(table)) return true;
         }
         return false;
     }
 
     private void removeSyncTables() {
-        int[] indices = syncTableList.getSelectedIndices();
+        if (managerState == null || managerTable == null) return;
+        int[] indices = managerTable.getSelectedRows();
         if (indices.length == 0) {
             warn("请先在清单中选择要删除的表");
             return;
         }
         // 从后往前删，避免索引错位
         for (int i = indices.length - 1; i >= 0; i--) {
-            syncTableModel.remove(indices[i]);
+            managerState.model.remove(indices[i]);
         }
+        fireManagerTableChanged();
         persistSyncTables();
     }
 
     /** 把当前表映射输入框的内容去重后保存为日常清单。 */
     private void saveMappingAsSyncTables() {
-        String text = taTableMapsM2G.getText().trim();
+        if (managerState == null || managerState.mappingArea == null) return;
+        String text = managerState.mappingArea.getText().trim();
         if (text.isEmpty()) {
             warn("表映射为空，无法保存为清单");
             return;
@@ -586,23 +711,32 @@ public class DataSyncDialog extends BaseDialog {
                 tables.add(t);
             }
         }
-        syncTableModel.clear();
-        for (String t : tables) syncTableModel.addElement(t);
+        managerState.model.clear();
+        for (String t : tables) managerState.model.addElement(t);
+        fireManagerTableChanged();
         persistSyncTables();
     }
 
-    private void loadSyncTablesToMapping() {
-        if (syncTableModel.isEmpty()) {
-            warn("日常同步表清单为空，请先新增");
+    private void loadSyncTablesToMapping(SyncTableStore.Kind kind) {
+        SyncListState st = syncLists.get(kind);
+        if (st.model.isEmpty()) {
+            warn("「" + kind.getLabel() + "」日常同步表清单为空，请先新增");
             return;
         }
-        List<String> tables = Collections.list(syncTableModel.elements());
-        taTableMapsM2G.setText(String.join(",\n", tables));
+        st.mappingArea.setText(String.join(",\n", st.tables()));
+    }
+
+    /** 清单内容变化后刷新管理弹窗的表格。 */
+    private void fireManagerTableChanged() {
+        if (managerTable != null) {
+            ((AbstractTableModel) managerTable.getModel()).fireTableDataChanged();
+        }
     }
 
     private void persistSyncTables() {
-        List<String> tables = Collections.list(syncTableModel.elements());
-        if (!SyncTableStore.save(tables)) {
+        if (managerState == null) return;
+        updateSyncTableSummary(managerState);
+        if (!SyncTableStore.save(managerState.kind, managerState.tables())) {
             warn("保存同步表清单失败，请检查 conf/sync 目录写权限");
         }
     }
@@ -650,48 +784,8 @@ public class DataSyncDialog extends BaseDialog {
         gbc.weighty = 1.0;  // 表映射行吸收全部可伸缩垂直空间，最大化输入框
         gbc.insets = new Insets(0, 0, 8, 0);
 
-        JPanel mapCard = new JPanel(new BorderLayout(0, 6));
-        mapCard.setBackground(CARD);
-        mapCard.setBorder(new CompoundBorder(
-            new LineBorder(BORDER, 1, true),
-            new EmptyBorder(12, 18, 14, 18)
-        ));
-        // 最低高度兜底：日志被拖大或窗口很矮时，表映射输入框也不会塌成一条缝
-        mapCard.setMinimumSize(new Dimension(0, 135));
-
-        JPanel mapTopPanel = new JPanel();
-        mapTopPanel.setOpaque(false);
-        mapTopPanel.setLayout(new BoxLayout(mapTopPanel, BoxLayout.Y_AXIS));
-        mapTopPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        JLabel mapTitle = SvgIconUtils.labelWithFont("table", "表映射", FONT_BOLD, TEXT);
-        mapTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
-        mapTopPanel.add(mapTitle);
-        mapTopPanel.add(Box.createVerticalStrut(4));
-
-        JLabel hint = label("格式: TABLE1,TABLE2  或  OLD:NEW (重命名), 逗号分隔", FONT_SMALL, TEXT_SEC);
-        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
-        mapTopPanel.add(hint);
-
-        mapCard.add(mapTopPanel, BorderLayout.NORTH);
-
-        taTableMapsG2O = new JTextArea(18, 80);
-        taTableMapsG2O.setFont(FONT_FIELD);
-        taTableMapsG2O.setLineWrap(true);
-        taTableMapsG2O.setBorder(new CompoundBorder(
-            new LineBorder(BORDER, 1, true),
-            new EmptyBorder(10, 12, 10, 12)
-        ));
-        JScrollPane sp = new JScrollPane(taTableMapsG2O);
-        sp.setBorder(BorderFactory.createEmptyBorder());
-        sp.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
-        sp.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_AS_NEEDED);
-        // 期望高度 260px：真实高度由 GridBagLayout 按可用空间分配，这里只影响理想值，
-        // 过大的 preferred 会让压缩缺口变大，导致 mapCard 被挤压得更狠
-        sp.setPreferredSize(new Dimension(920, 260));
-        mapCard.add(sp, BorderLayout.CENTER);
-
-        panel.add(mapCard, gbc);
+        panel.add(buildMapCard(SyncTableStore.Kind.GAUSSDB_TO_ORACLE), gbc);
+        taTableMapsG2O = mappingArea(SyncTableStore.Kind.GAUSSDB_TO_ORACLE);
 
         gbc.gridy = 2;
         gbc.weighty = 0.15;  // 可伸缩：空间紧张时让出一部分，避免表映射行被全部压缩
@@ -703,8 +797,6 @@ public class DataSyncDialog extends BaseDialog {
             new LineBorder(BORDER, 1, true),
             new EmptyBorder(8, 16, 8, 16)
         ));
-        // 显式最低高度低于内容自然最小值，GridBagLayout 才能按 weighty 分摊压缩
-        optCard.setMinimumSize(new Dimension(0, 76));
 
         JLabel optTitle = label("目标表已存在时的处理方法", FONT_BOLD, TEXT);
         optCard.add(optTitle, BorderLayout.NORTH);
@@ -723,7 +815,7 @@ public class DataSyncDialog extends BaseDialog {
             rb.setFont(FONT_FIELD);
             rb.setBackground(CARD);
             rb.setFocusPainted(false);
-            rb.setBorder(BorderFactory.createEmptyBorder(4, 0, 4, 0));
+            rb.setBorder(BorderFactory.createEmptyBorder(6, 0, 6, 0));
             rb.setAlignmentX(Component.LEFT_ALIGNMENT);
             optRadioPanel.add(rb);
         }
@@ -1303,7 +1395,7 @@ public class DataSyncDialog extends BaseDialog {
     }
 
     private void warn(String msg) {
-        JOptionPane.showMessageDialog(this, msg);
+        JOptionPane.showMessageDialog(dialogParent(), msg);
     }
 
     @Override
