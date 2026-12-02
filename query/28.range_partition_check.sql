@@ -1,0 +1,1 @@
+select  a.* from gk_sjdb.v_szh_tables_old a where part_type='RANGE';

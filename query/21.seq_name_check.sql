@@ -14,22 +14,7 @@ WITH seq_parse AS (
         END AS seq_body
     FROM db_sequences
     WHERE sequence_owner IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
     )
 )
 SELECT

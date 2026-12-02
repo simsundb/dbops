@@ -79,22 +79,7 @@ pk AS (
     LEFT JOIN dist_cols dc ON dc.relid = c.oid
     WHERE c.relkind = 'r'
       AND n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+        select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND c.relname !~ '[0-9]$'
 ),
@@ -165,22 +150,7 @@ uq AS (
     LEFT JOIN dist_cols dc ON dc.relid = c.oid
     WHERE c.relkind = 'r'
       AND n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND c.relname !~ '[0-9]$'
 ),
@@ -255,22 +225,7 @@ ui AS (
       AND idx.indisprimary = false
       AND NOT EXISTS (SELECT 1 FROM pg_constraint con WHERE con.conindid = i.oid)
       AND n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND c.relname !~ '[0-9]$'
 )

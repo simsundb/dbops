@@ -8,22 +8,7 @@ FROM pg_indexes i
 JOIN pg_class c ON c.relname = i.tablename
 JOIN pg_namespace n ON n.nspname = i.schemaname AND n.oid = c.relnamespace
 WHERE i.schemaname IN (
-    'yth_kf_jfzw_h',
-    'yth_kf_schjy_h',
-    'yth_kf_goud_h',
-    'yth_kf_share_h',
-    'yth_kf_yk_h',
-    'yth_kf_kefu_h',
-    'yth_kf_yj_h',
-    'yth_kf_jl_h',
-    'yth_kf_dlgyxq_h',
-    'yth_kf_xs_h',
-    'yth_kf_jc_h',
-    'yth_kf_xtjc_h',
-    'yth_kf_xtzc_h',
-    'yth_kf_glback_h',
-    'yth_kf_glbb_h',
-    'yth_kf_glcx_h'
+  select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
 )
 GROUP BY i.schemaname, i.tablename, c.oid
 HAVING COUNT(*) > 7

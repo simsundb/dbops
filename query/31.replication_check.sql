@@ -1,0 +1,1 @@
+select  a.* from gk_sjdb.v_szh_tables_old a where DIST_TYPE='REPLICATION'  ;

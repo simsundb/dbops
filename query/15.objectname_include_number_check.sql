@@ -9,22 +9,7 @@ SELECT * FROM (
     JOIN pg_namespace n ON c.relnamespace = n.oid
     WHERE c.relkind = 'r' 
       AND n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND c.relname ~ '[0-9]'   -- 名称包含数字
     UNION ALL
@@ -39,22 +24,7 @@ SELECT * FROM (
     JOIN pg_namespace n ON c.relnamespace = n.oid
     WHERE c.relkind = 'i' 
       AND n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND c.relname ~ '[0-9]'
     UNION ALL
@@ -69,22 +39,7 @@ SELECT * FROM (
     JOIN pg_namespace n ON c.relnamespace = n.oid
     WHERE c.relkind = 'v' 
       AND n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND c.relname ~ '[0-9]'
     UNION ALL
@@ -99,22 +54,7 @@ SELECT * FROM (
     JOIN pg_namespace n ON c.relnamespace = n.oid
     WHERE c.relkind = 'S' 
       AND n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND c.relname ~ '[0-9]'
     UNION ALL
@@ -135,22 +75,7 @@ SELECT * FROM (
     JOIN pg_class c ON con.conrelid = c.oid
     JOIN pg_namespace n ON c.relnamespace = n.oid
     WHERE n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND con.conname ~ '[0-9]'
     UNION ALL
@@ -164,22 +89,7 @@ SELECT * FROM (
     FROM pg_proc p
     JOIN pg_namespace n ON p.pronamespace = n.oid
     WHERE n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND p.proname ~ '[0-9]'
     UNION ALL
@@ -192,22 +102,7 @@ SELECT * FROM (
         '模式对象' AS description
     FROM pg_namespace n
     WHERE n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND n.nspname ~ '[0-9]'
 )

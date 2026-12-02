@@ -22,22 +22,7 @@ WITH dist_tables AS (
         AND a.attnum > 0
     WHERE c.relkind = 'r'
       AND n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
       )
       AND xc.pclocatortype IN ('H', 'R')              -- 🔥 包含 HASH 和复制表
     GROUP BY n.nspname, c.oid, c.relname, xc.pclocatortype, xc.pcattnum

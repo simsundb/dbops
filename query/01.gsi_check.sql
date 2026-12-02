@@ -41,23 +41,7 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_index i ON i.indexrelid = c.oid
 LEFT JOIN pg_class parent ON parent.oid = i.indrelid
 WHERE 
-  n.nspname in (
-    'yth_kf_jfzw_h',
-    'yth_kf_schjy_h',
-    'yth_kf_goud_h',
-    'yth_kf_share_h',
-    'yth_kf_yk_h',
-    'yth_kf_kefu_h',
-    'yth_kf_yj_h',
-    'yth_kf_jl_h',
-    'yth_kf_dlgyxq_h',
-    'yth_kf_xs_h',
-    'yth_kf_jc_h',
-    'yth_kf_xtjc_h',
-    'yth_kf_xtzc_h',
-    'yth_kf_glback_h',
-    'yth_kf_glbb_h',
-    'yth_kf_glcx_h'
+  n.nspname in (select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
 )
   AND c.relkind = 'G'
 ORDER BY n.nspname, c.relname;

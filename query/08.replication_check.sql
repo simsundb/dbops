@@ -8,22 +8,7 @@ JOIN pg_namespace n ON n.oid = c.relnamespace
 JOIN pgxc_class x ON x.pcrelid = c.oid
 WHERE x.pclocatortype = 'R'  -- R表示复制表
   AND n.nspname IN (
-    'yth_kf_jfzw_h',
-    'yth_kf_schjy_h',
-    'yth_kf_goud_h',
-    'yth_kf_share_h',
-    'yth_kf_yk_h',
-    'yth_kf_kefu_h',
-    'yth_kf_yj_h',
-    'yth_kf_jl_h',
-    'yth_kf_dlgyxq_h',
-    'yth_kf_xs_h',
-    'yth_kf_jc_h',
-    'yth_kf_xtjc_h',
-    'yth_kf_xtzc_h',
-    'yth_kf_glback_h',
-    'yth_kf_glbb_h',
-    'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
   )
   AND (pg_total_relation_size(c.oid) > 1024 * 1024 * 10 
   OR c.reltuples::bigint > 10000)  -- 大于10MB或者大于1万行:标准可修改

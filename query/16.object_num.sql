@@ -20,22 +20,7 @@ WITH all_objects AS (
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
     )
     AND n.nspname NOT LIKE 'pg\_%' ESCAPE '\'
     AND n.nspname NOT LIKE 'dbe\_%' ESCAPE '\'
@@ -50,22 +35,7 @@ WITH all_objects AS (
     FROM pg_synonym s
     JOIN pg_namespace n ON n.oid = s.synnamespace
     WHERE n.nspname IN (
-        'yth_kf_jfzw_h',
-        'yth_kf_schjy_h',
-        'yth_kf_goud_h',
-        'yth_kf_share_h',
-        'yth_kf_yk_h',
-        'yth_kf_kefu_h',
-        'yth_kf_yj_h',
-        'yth_kf_jl_h',
-        'yth_kf_dlgyxq_h',
-        'yth_kf_xs_h',
-        'yth_kf_jc_h',
-        'yth_kf_xtjc_h',
-        'yth_kf_xtzc_h',
-        'yth_kf_glback_h',
-        'yth_kf_glbb_h',
-        'yth_kf_glcx_h'
+select username from gk_sjdb.yth_users where env in('kf_high','jc_high')
     )
 )
 SELECT
