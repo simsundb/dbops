@@ -51,12 +51,14 @@ if [ -d "$ROOT/conf" ]; then
   echo "已打包当前 conf/（含数据源配置）"
 fi
 
-# 巡检配置与 SQL：项目根的 config.yaml / query/ 是最新维护版，
-# 覆盖到安装包的 conf/inspection/ 下（应用实际读取的位置）
+# 巡检配置与 SQL：优先用项目根 config.yaml / query/，根目录没有 config.yaml 时
+# 回退到 src/main/resources/config.yaml（git 里维护的最新版）
 APP_CONF="$DIST/$APP_NAME.app/Contents/app/conf"
 mkdir -p "$APP_CONF/inspection"
-if [ -f "$ROOT/config.yaml" ]; then
-  cp "$ROOT/config.yaml" "$APP_CONF/inspection/config.yaml"
+CONFIG_SRC="$ROOT/config.yaml"
+[ -f "$CONFIG_SRC" ] || CONFIG_SRC="$ROOT/src/main/resources/config.yaml"
+if [ -f "$CONFIG_SRC" ]; then
+  cp "$CONFIG_SRC" "$APP_CONF/inspection/config.yaml"
   echo "已打包最新 config.yaml"
 fi
 if [ -d "$ROOT/query" ]; then

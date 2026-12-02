@@ -45,12 +45,14 @@ if (Test-Path "conf") {
     Write-Host "已打包当前 conf\（含数据源配置）"
 }
 
-# 巡检配置与 SQL：项目根的 config.yaml / query\ 是最新维护版，
-# 覆盖到安装包的 conf\inspection\ 下（应用实际读取的位置）
+# 巡检配置与 SQL：优先用项目根 config.yaml / query\，根目录没有 config.yaml 时
+# 回退到 src\main\resources\config.yaml（git 里维护的最新版）
 $AppConf = "$Dist\$AppName\conf"
 New-Item -ItemType Directory -Force "$AppConf\inspection" | Out-Null
-if (Test-Path "config.yaml") {
-    Copy-Item -Force "config.yaml" "$AppConf\inspection\config.yaml"
+$ConfigSrc = "config.yaml"
+if (-not (Test-Path $ConfigSrc)) { $ConfigSrc = "src\main\resources\config.yaml" }
+if (Test-Path $ConfigSrc) {
+    Copy-Item -Force $ConfigSrc "$AppConf\inspection\config.yaml"
     Write-Host "已打包最新 config.yaml"
 }
 if (Test-Path "query") {
