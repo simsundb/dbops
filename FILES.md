@@ -34,10 +34,10 @@
 |---|---|
 | `OracleToGaussDB.java` | 同步工具 (main class)：Oracle 表 → GaussDB 表，支持表重命名(`OLD:NEW`)、追加/覆盖两种模式，流式读取+批量写入 |
 | `GaussDBToOracle.java` | 同步工具 (main class)：GaussDB 表 → Oracle 表（反向），同上批量和追加模式 |
-| `ExcelToOracle.java` | 导入工具 (main class)：Excel 文件 → Oracle 表，中文列名自动转拼音 |
-| `ExcelToGaussDB.java` | 导入工具 (main class)：Excel 文件 → GaussDB 表 |
-| `ExcelImportEngine.java` | Excel 导入引擎（ExcelToOracle / ExcelToGaussDB 共用，两者只是传方言的壳）：多 Sheet 各建一表、表名/列名规范化、行级异常记录导出。**建表时所有列统一为 4000 长度的字符型（Oracle `VARCHAR2(4000)` / GaussDB `VARCHAR(4000)`），不采样探测、不猜类型和长度**，见 `COLUMN_LEN` / `fixedColumnLengths()`。**超出 4000 的值按方言的计量单位（Oracle 字节 / GaussDB 字符）截断后照常入库，该行仍算成功，同时记一条"超长截断"明细**，见 `fitColumnsToLimit()` / `truncate()` |
-| `DataSyncDialog.java` | 数据同步对话框 UI：四个 Tab（O→G / G→O / Excel→Oracle / Excel→GaussDB），选择数据源、配置表映射、通过 `ProcessBuilder` 启动同步子进程，实时查看日志 |
+| `ExcelToOracle.java` | 导入工具 (main class)：Excel / CSV 文件 → Oracle 表，中文列名自动转拼音，可一次传多个文件 |
+| `ExcelToGaussDB.java` | 导入工具 (main class)：Excel / CSV 文件 → GaussDB 表，可一次传多个文件 |
+| `ExcelImportEngine.java` | Excel / CSV 导入引擎（ExcelToOracle / ExcelToGaussDB 共用，两者只是传方言的壳）：多 Sheet 各建一表、表名/列名规范化、行级异常记录导出；`.csv/.txt/.tsv` 整个文件一张表（表名不带 Sheet 后缀），编码（UTF-8 / GB18030）与分隔符自动识别，见 `SourceTable` / `CsvTable` / `readCsv()`；`runMany()` 逐个文件独立处理多个文件。**建表时所有列统一为 4000 长度的字符型（Oracle `VARCHAR2(4000)` / GaussDB `VARCHAR(4000)`），不采样探测、不猜类型和长度**，见 `COLUMN_LEN` / `fixedColumnLengths()`。**超出 4000 的值按方言的计量单位（Oracle 字节 / GaussDB 字符）截断后照常入库，该行仍算成功，同时记一条"超长截断"明细**，见 `fitColumnsToLimit()` / `truncate()` |
+| `DataSyncDialog.java` | 数据同步对话框 UI：五个 Tab（O→G / M→G / G→O / Excel/CSV→Oracle / Excel/CSV→GaussDB），选择数据源、配置表映射、通过 `ProcessBuilder` 启动同步子进程，实时查看日志 |
 
 ### `com.example.scriptrunner` — SQL 脚本执行模块
 
@@ -50,10 +50,12 @@
 
 | 文件 | 说明 |
 |---|---|
-| `MainFrame.java` | 主窗口：标题栏、菜单栏（功能入口）、内容面板、底部状态栏、启动入口 |
+| `MainFrame.java` | 主窗口：标题栏、菜单栏（功能入口）、内容面板、底部状态栏、启动入口。首页功能清单见 `HomeFeatures`，菜单条与首页圆环都按 `HomeMenuSettings` 过滤隐藏项 |
 | `BaseDialog.java` | 所有功能对话框的抽象基类：JDialog 封装，1200×800，自动居中，打开时触发 `refresh()` |
 | `SchemaCompareDialog.java` | 数据库结构对比对话框（预留待开发） |
-| `SettingsDialog.java` | 系统设置对话框（预留待开发） |
+| `SettingsDialog.java` | 系统设置对话框：勾选哪些功能显示在首页圆环与「功能」菜单里（保存到 `conf/home_menus.json`），保存成功后回调 `MainFrame` 重建菜单条与首页 |
+| `HomeFeatures.java` | 首页功能清单（图标 / 标题 / 说明），圆环与设置对话框共用同一份定义；`DEFAULT_HIDDEN` 默认隐藏 对象查询 / 自定义查询 / 数据质量 |
+| `HomeMenuSettings.java` | 功能显示配置读写（`conf/home_menus.json`）：坏文件 / 不可写目录一律回退默认或返回 false，不抛异常 |
 | `components/CustomButton.java` | 统一样式按钮组件：墨绿主题 |
 | `components/StatusBar.java` | 底部状态栏组件 |
 

@@ -6,10 +6,11 @@
 
 - 数据源管理（Oracle / GaussDB / MySQL）
 - GaussDB 表结构对比
-- 跨平台数据同步：Oracle→GaussDB、MySQL→GaussDB、GaussDB→Oracle、Excel→Oracle/GaussDB
+- 跨平台数据同步：Oracle→GaussDB、MySQL→GaussDB、GaussDB→Oracle、Excel/CSV→Oracle/GaussDB（可一次导入多个文件）
 - SQL 脚本执行（断点续跑）
 - GaussDB 巡检、对象查询、自定义查询、SSH 备份
 - 数据质量规则配置 / 生成脚本 / 批量执行
+- 首页与「功能」菜单的显示项可在「文件 → 设置」中勾选（默认隐藏 对象查询 / 自定义查询 / 数据质量）
 
 ## 快速开始
 

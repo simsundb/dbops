@@ -12,6 +12,7 @@ import com.sunzh.ui.components.StatusBar;
 import com.sunzh.ui.dialogs.ObjectQueryDialog;
 import com.sunzh.ui.dialogs.SchemaCompareDialog;
 import com.sunzh.ui.dialogs.SettingsDialog;
+import com.sunzh.ui.components.CustomButton;
 import com.sunzh.ui.components.FeatureRingPanel;
 import com.sunzh.utils.SvgIconUtils;
 import com.sunzh.utils.ThemeUtils;
@@ -24,6 +25,8 @@ import com.sunzh.datacheck.ExecuteBatchDialog;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 主窗口
@@ -33,6 +36,13 @@ import java.awt.*;
 public class MainFrame extends JFrame {
     private StatusBar statusBar;
     private DataSourceStore store;
+    /** 首页功能显示/隐藏配置（conf/home_menus.json）。 */
+    private HomeMenuSettings homeMenuSettings;
+    /** 首页内容面板；改设置后整块重建，圆环按可见功能数重新均分扇区。 */
+    private JPanel contentPanel;
+    /** 顶栏与菜单条；改设置后菜单条整块重建（与首页共用同一份显示配置）。 */
+    private JPanel topBar;
+    private JMenuBar menuBar;
 
     public MainFrame() {
         // 原生标题栏文字不含 emoji（Windows 标题栏字体无彩色 emoji 字形，会显示为方框），
@@ -46,6 +56,8 @@ public class MainFrame extends JFrame {
 
         SvgIconUtils.applyWindowIcon(this);
         store = new DataSourceStore();
+        // 配置读取失败会退回默认值（对象查询 / 自定义查询 / 数据质量 隐藏），不影响启动
+        homeMenuSettings = HomeMenuSettings.loadDefault();
         initUI();
     }
 
@@ -54,8 +66,10 @@ public class MainFrame extends JFrame {
         ((JPanel) getContentPane()).setBackground(ThemeUtils.COLOR_BG);
 
         // 顶栏一体化：深海军蓝渐变下"品牌区 + 菜单条"融为一体，避免白色菜单条与深色表头脱节
-        add(createTopBar(), BorderLayout.NORTH);
-        add(createContentPanel(), BorderLayout.CENTER);
+        topBar = createTopBar();
+        add(topBar, BorderLayout.NORTH);
+        contentPanel = createContentPanel();
+        add(contentPanel, BorderLayout.CENTER);
         add(createStatusBar(), BorderLayout.SOUTH);
 
         applyAdaptiveSize();
@@ -150,6 +164,13 @@ public class MainFrame extends JFrame {
 
         // —— 文件 ——
         JMenu fileMenu = buildTopMenu("文件", "folder-open", menuFont);
+        JMenuItem settingsItem = new JMenuItem("设置");
+        settingsItem.setFont(itemFont);
+        settingsItem.setIcon(SvgIconUtils.get("settings", 16, ThemeUtils.COLOR_PRIMARY));
+        settingsItem.addActionListener(e -> openSettingsDialog());
+        fileMenu.add(settingsItem);
+        fileMenu.addSeparator();
+
         JMenuItem exitItem = new JMenuItem("退出");
         exitItem.setFont(itemFont);
         exitItem.setIcon(SvgIconUtils.get("power", 16, ThemeUtils.COLOR_PRIMARY));
@@ -161,30 +182,31 @@ public class MainFrame extends JFrame {
         JMenu funcMenu = buildTopMenu("功能", "apps", menuFont);
 
         // 下拉菜单项：图标统一用主题主色，素雅一致
+        // 功能项是否显示由「文件 → 设置」决定，隐藏的功能首页圆环与这里同时不显示
         JMenuItem dsItem = new JMenuItem("1.数据源配置");
         dsItem.setFont(itemFont);
         dsItem.setIcon(SvgIconUtils.get("shujuyuanpeizhi", 16, ThemeUtils.COLOR_PRIMARY));
         dsItem.addActionListener(e -> openDataSourceDialog());
-        funcMenu.add(dsItem);
+        addFeatureItem(funcMenu, "数据源", dsItem);
         funcMenu.addSeparator();
 
         JMenuItem compareItem = new JMenuItem("2.Gausdb数据库结构对比平台");
         compareItem.setFont(itemFont);
         compareItem.setIcon(SvgIconUtils.get("bijiao", 16, ThemeUtils.COLOR_PRIMARY));
         compareItem.addActionListener(e -> openComparisonDialog());
-        funcMenu.add(compareItem);
+        addFeatureItem(funcMenu, "结构对比", compareItem);
 
         JMenuItem syncItem = new JMenuItem("3.跨平台数据库数据同步平台");
         syncItem.setFont(itemFont);
         syncItem.setIcon(SvgIconUtils.get("tongbu-4", 16, ThemeUtils.COLOR_PRIMARY));
         syncItem.addActionListener(e -> openDataSyncDialog());
-        funcMenu.add(syncItem);
+        addFeatureItem(funcMenu, "数据同步", syncItem);
 
         JMenuItem sqlItem = new JMenuItem("4.SQL脚本执行引擎");
         sqlItem.setFont(itemFont);
         sqlItem.setIcon(SvgIconUtils.get("SQLjiaoben", 16, ThemeUtils.COLOR_PRIMARY));
         sqlItem.addActionListener(e -> openScriptRunnerDialog());
-        funcMenu.add(sqlItem);
+        addFeatureItem(funcMenu, "SQL执行", sqlItem);
 
         funcMenu.addSeparator();
 
@@ -192,19 +214,19 @@ public class MainFrame extends JFrame {
         checkItem.setFont(itemFont);
         checkItem.setIcon(SvgIconUtils.get("xunjian", 16, ThemeUtils.COLOR_PRIMARY));
         checkItem.addActionListener(e -> openCheckModelDialog());
-        funcMenu.add(checkItem);
+        addFeatureItem(funcMenu, "数据库巡检", checkItem);
 
         JMenuItem objectQueryItem = new JMenuItem("6.Gausdb数据库对象查询");
         objectQueryItem.setFont(itemFont);
         objectQueryItem.setIcon(SvgIconUtils.get("shujuchaxun", 16, ThemeUtils.COLOR_PRIMARY));
         objectQueryItem.addActionListener(e -> openObjectQueryDialog());
-        funcMenu.add(objectQueryItem);
+        addFeatureItem(funcMenu, "对象查询", objectQueryItem);
 
         JMenuItem statsItem = new JMenuItem("7.Gausdb自定义查询");
         statsItem.setFont(itemFont);
         statsItem.setIcon(SvgIconUtils.get("shujuchaxun-6", 16, ThemeUtils.COLOR_PRIMARY));
         statsItem.addActionListener(e -> openStatsQueryDialog());
-        funcMenu.add(statsItem);
+        addFeatureItem(funcMenu, "自定义查询", statsItem);
 
         funcMenu.addSeparator();
 
@@ -213,7 +235,7 @@ public class MainFrame extends JFrame {
         sshBackupItem.setFont(itemFont);
         sshBackupItem.setIcon(SvgIconUtils.get("backup", 16, ThemeUtils.COLOR_PRIMARY));
         sshBackupItem.addActionListener(e -> openSshBackupDialog());
-        funcMenu.add(sshBackupItem);
+        addFeatureItem(funcMenu, "数据库备份", sshBackupItem);
 
         // ========== 数据质量规则引擎（子菜单） ==========
         funcMenu.addSeparator();
@@ -250,10 +272,14 @@ public class MainFrame extends JFrame {
         execItem.addActionListener(e -> openExecuteBatchDialog());
         qualityMenu.add(execItem);
 
-        funcMenu.add(qualityMenu);
+        addFeatureItem(funcMenu, "数据质量", qualityMenu);
         // =========================================
 
-        menuBar.add(funcMenu);
+        // 隐藏项会让分隔符出现在开头/结尾或连续出现，统一收尾清理
+        tidySeparators(funcMenu);
+        if (funcMenu.getItemCount() > 0) {
+            menuBar.add(funcMenu);
+        }
 
         // —— 帮助 ——
         JMenu helpMenu = buildTopMenu("帮助", "zoom-question", menuFont);
@@ -264,7 +290,36 @@ public class MainFrame extends JFrame {
         helpMenu.add(aboutItem);
         menuBar.add(helpMenu);
 
+        this.menuBar = menuBar;
         return menuBar;
+    }
+
+    /** 功能菜单项按显示配置决定是否加入；隐藏的功能其菜单项也不出现 */
+    private void addFeatureItem(JMenu menu, String featureTitle, JMenuItem item) {
+        if (!homeMenuSettings.isHidden(featureTitle)) {
+            menu.add(item);
+        }
+    }
+
+    /**
+     * 去掉因隐藏功能而变得多余的分隔符：开头的、连续的、结尾的。
+     * 分两轮做：删掉中间元素后下标会前移，边删边判「是否结尾」会漏掉最后一个分隔符。
+     */
+    static void tidySeparators(JMenu menu) {
+        int i = 0;
+        while (i < menu.getMenuComponentCount()) {
+            boolean separator = menu.getMenuComponent(i) instanceof JSeparator;
+            boolean prevSeparator = i > 0 && menu.getMenuComponent(i - 1) instanceof JSeparator;
+            if (separator && (i == 0 || prevSeparator)) {
+                menu.remove(i);
+            } else {
+                i++;
+            }
+        }
+        while (menu.getMenuComponentCount() > 0
+                && menu.getMenuComponent(menu.getMenuComponentCount() - 1) instanceof JSeparator) {
+            menu.remove(menu.getMenuComponentCount() - 1);
+        }
     }
 
     /** 顶层菜单：浅色文字 + 浅色小图标（hover 时由主题呈现磨砂高亮） */
@@ -296,22 +351,64 @@ public class MainFrame extends JFrame {
         };
         panel.setBorder(new EmptyBorder(16, 30, 16, 30));
 
-        // 菜单增删只改这里；圆环会自动按数量均分扇区并缩小图标/字号
-        java.util.List<FeatureRingPanel.Item> features = java.util.Arrays.asList(
-                new FeatureRingPanel.Item("db-connect", "数据源",     "配置数据库连接"),
-                new FeatureRingPanel.Item("compare",    "结构对比",   "表与列结构对比"),
-                new FeatureRingPanel.Item("db-migrate", "数据同步",   "跨库同步与Excel入库"),
-                new FeatureRingPanel.Item("file-code",  "SQL执行",    "批量执行SQL脚本"),
-                new FeatureRingPanel.Item("db-check",   "数据库巡检", "巡检并生成报告"),
-                new FeatureRingPanel.Item("database",   "对象查询",   "查询数据库对象"),
-                new FeatureRingPanel.Item("db-stats",   "自定义查询", "自定义查询与统计"),
-                new FeatureRingPanel.Item("db-backup",  "数据库备份", "SSH远程备份"),
-                new FeatureRingPanel.Item("db-star",    "数据质量",   "检查与清洗规则")
-        );
-
-        FeatureRingPanel ring = new FeatureRingPanel(features, item -> openFeature(item.title));
-        panel.add(ring, BorderLayout.CENTER);
+        // 功能清单统一在 HomeFeatures；这里只按「文件 → 设置」的配置过滤
+        List<FeatureRingPanel.Item> features = new ArrayList<>();
+        for (FeatureRingPanel.Item item : HomeFeatures.ALL) {
+            if (!homeMenuSettings.isHidden(item.title)) {
+                features.add(item);
+            }
+        }
+        // 圆环会自动按数量均分扇区并缩小图标/字号；0 个扇区会除零，给一个回设置的兜底页
+        if (features.isEmpty()) {
+            panel.add(buildEmptyHomePanel(), BorderLayout.CENTER);
+        } else {
+            panel.add(new FeatureRingPanel(features, item -> openFeature(item.title)), BorderLayout.CENTER);
+        }
         return panel;
+    }
+
+    /** 首页功能被全部隐藏时的兜底页：给一个回到设置的入口，而不是一片空白 */
+    private JPanel buildEmptyHomePanel() {
+        JPanel center = new JPanel(new GridBagLayout());
+        center.setOpaque(false);
+
+        JPanel box = new JPanel();
+        box.setOpaque(false);
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+
+        JLabel tip = new JLabel("首页功能已全部隐藏");
+        tip.setFont(ThemeUtils.FONT_SUBTITLE);
+        tip.setForeground(ThemeUtils.COLOR_TEXT_SECONDARY);
+        tip.setAlignmentX(Component.CENTER_ALIGNMENT);
+
+        CustomButton openSettings = new CustomButton("打开设置", ThemeUtils.COLOR_PRIMARY);
+        openSettings.setAlignmentX(Component.CENTER_ALIGNMENT);
+        openSettings.addActionListener(e -> openSettingsDialog());
+
+        box.add(tip);
+        box.add(Box.createVerticalStrut(16));
+        box.add(openSettings);
+        center.add(box);
+        return center;
+    }
+
+    /** 设置保存后重建菜单条与首页：隐藏的功能从两处同时消失（恢复时同样同时出现） */
+    private void applyMenuSettings() {
+        homeMenuSettings = HomeMenuSettings.loadDefault();
+        if (topBar != null) {
+            if (menuBar != null) topBar.remove(menuBar);
+            menuBar = createMenuBar();
+            topBar.add(menuBar, BorderLayout.SOUTH);
+            topBar.revalidate();
+            topBar.repaint();
+        }
+        if (contentPanel != null) {
+            remove(contentPanel);
+        }
+        contentPanel = createContentPanel();
+        add(contentPanel, BorderLayout.CENTER);
+        revalidate();
+        repaint();
     }
 
     private void openFeature(String title) {
@@ -347,7 +444,10 @@ public class MainFrame extends JFrame {
     private void openScriptRunnerDialog() { ScriptRunnerDialog d = new ScriptRunnerDialog(this); d.setVisible(true); }
     private void openCheckModelDialog() { InspectionDialog d = new InspectionDialog(this); d.setVisible(true); }
     private void openComparisonDialog() { ComparisonDialog d = new ComparisonDialog(this); d.setVisible(true); }
-    private void openSettingsDialog() { SettingsDialog d = new SettingsDialog(this); d.setVisible(true); }
+    private void openSettingsDialog() {
+        SettingsDialog d = new SettingsDialog(this, this::applyMenuSettings);
+        d.setVisible(true);
+    }
 
     private void openObjectQueryDialog() {
         ObjectQueryDialog dialog = new ObjectQueryDialog(this);

@@ -101,10 +101,12 @@ public class DataSyncDialog extends BaseDialog {
     // Tab4: Excel → Oracle
     private JComboBox<String> cmbETO_Ora;
     private JTextField tfExcel1;
+    private final List<File> excelFiles1 = new ArrayList<>();
 
     // Tab5: Excel → GaussDB
     private JComboBox<String> cmbETG_Gauss;
     private JTextField tfExcel2;
+    private final List<File> excelFiles2 = new ArrayList<>();
 
     public DataSyncDialog(JFrame owner) {
         super(owner, "数据同步工具", "transfer");
@@ -192,8 +194,8 @@ public class DataSyncDialog extends BaseDialog {
         tabs.addTab("  Oracle → GaussDB", SvgIconUtils.get("transfer", 16), buildO2GPanel());
         tabs.addTab("  MySQL → GaussDB", SvgIconUtils.get("transfer", 16), buildM2GPanel());
         tabs.addTab("  GaussDB → Oracle", SvgIconUtils.get("transfer", 16), buildG2OPanel());
-        tabs.addTab("  Excel → Oracle", SvgIconUtils.get("file-spreadsheet", 16), buildExcelOraclePanel());
-        tabs.addTab("  Excel → GaussDB", SvgIconUtils.get("file-spreadsheet", 16), buildExcelGaussPanel());
+        tabs.addTab("  Excel/CSV → Oracle", SvgIconUtils.get("file-spreadsheet", 16), buildExcelOraclePanel());
+        tabs.addTab("  Excel/CSV → GaussDB", SvgIconUtils.get("file-spreadsheet", 16), buildExcelGaussPanel());
 
         return tabs;
     }
@@ -893,7 +895,7 @@ public class DataSyncDialog extends BaseDialog {
 
         JButton btnBrowse1 = btnOutline("浏览...");
         btnBrowse1.setIcon(SvgIconUtils.get("folder-open", 14, PRIMARY));
-        btnBrowse1.addActionListener(e -> browseExcel(tfExcel1));
+        btnBrowse1.addActionListener(e -> browseExcel(tfExcel1, excelFiles1));
 
         JPanel fileRow = new JPanel(new BorderLayout(10, 0));
         fileRow.setOpaque(false);
@@ -906,7 +908,7 @@ public class DataSyncDialog extends BaseDialog {
             new LineBorder(BORDER, 1, true),
             new EmptyBorder(16, 18, 18, 18)
         ));
-        fileCard.add(label("选择 Excel 文件", FONT_BOLD, TEXT), BorderLayout.NORTH);
+        fileCard.add(label("选择 Excel / CSV 文件（可多选）", FONT_BOLD, TEXT), BorderLayout.NORTH);
         fileCard.add(fileRow, BorderLayout.CENTER);
 
         panel.add(fileCard, gbc);
@@ -967,7 +969,7 @@ public class DataSyncDialog extends BaseDialog {
 
         JButton btnBrowse2 = btnOutline("浏览...");
         btnBrowse2.setIcon(SvgIconUtils.get("folder-open", 14, PRIMARY));
-        btnBrowse2.addActionListener(e -> browseExcel(tfExcel2));
+        btnBrowse2.addActionListener(e -> browseExcel(tfExcel2, excelFiles2));
 
         JPanel fileRow = new JPanel(new BorderLayout(10, 0));
         fileRow.setOpaque(false);
@@ -980,7 +982,7 @@ public class DataSyncDialog extends BaseDialog {
             new LineBorder(BORDER, 1, true),
             new EmptyBorder(16, 18, 18, 18)
         ));
-        fileCard.add(label("选择 Excel 文件", FONT_BOLD, TEXT), BorderLayout.NORTH);
+        fileCard.add(label("选择 Excel / CSV 文件（可多选）", FONT_BOLD, TEXT), BorderLayout.NORTH);
         fileCard.add(fileRow, BorderLayout.CENTER);
 
         panel.add(fileCard, gbc);
@@ -1181,19 +1183,83 @@ public class DataSyncDialog extends BaseDialog {
         return null;
     }
 
-    // -------------------- Excel 文件选择 --------------------
-    private void browseExcel(JTextField target) {
+    // -------------------- Excel / CSV 文件选择（支持多选） --------------------
+    private void browseExcel(JTextField target, List<File> store) {
         JFileChooser fc = new JFileChooser();
+        fc.setMultiSelectionEnabled(true);
         fc.setFileFilter(new javax.swing.filechooser.FileFilter() {
             public boolean accept(File f) {
-                return f.isDirectory() || f.getName().toLowerCase().matches(".*\\.(xlsx|xls|csv)");
+                return f.isDirectory() || f.getName().toLowerCase().matches(".*\\.(xlsx|csv|txt|tsv)");
             }
-            public String getDescription() { return "Excel (*.xlsx, *.xls, *.csv)"; }
+            public String getDescription() { return "Excel / CSV (*.xlsx, *.csv, *.txt, *.tsv)"; }
         });
         fc.setCurrentDirectory(new File(System.getProperty("user.dir")));
         if (fc.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
-            target.setText(fc.getSelectedFile().getAbsolutePath());
+            File[] picks = fc.getSelectedFiles();
+            if (picks == null || picks.length == 0) {
+                File one = fc.getSelectedFile();
+                if (one == null) return;
+                picks = new File[]{one};
+            }
+            store.clear();
+            Set<String> seen = new LinkedHashSet<>(); // 去重，保留选择顺序
+            for (File f : picks) {
+                if (f != null && seen.add(f.getAbsolutePath())) store.add(f);
+            }
+            showSelectedFiles(target, store);
         }
+    }
+
+    /** 多选回显：单文件显示完整路径；多文件显示个数 + 文件名，完整路径放 tooltip */
+    private void showSelectedFiles(JTextField target, List<File> files) {
+        if (files.isEmpty()) {
+            target.setText("");
+            target.setToolTipText(null);
+            return;
+        }
+        if (files.size() == 1) {
+            target.setText(files.get(0).getAbsolutePath());
+            target.setToolTipText(null);
+            return;
+        }
+        StringBuilder names = new StringBuilder();
+        StringBuilder paths = new StringBuilder();
+        for (int i = 0; i < files.size(); i++) {
+            if (i > 0) {
+                names.append("、");
+                paths.append("<br>");
+            }
+            names.append(files.get(i).getName());
+            paths.append(escapeHtml(files.get(i).getAbsolutePath()));
+        }
+        target.setText("共 " + files.size() + " 个文件：" + names);
+        target.setToolTipText("<html>" + paths + "</html>");
+    }
+
+    private String escapeHtml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
+    /**
+     * 导入前的文件校验：非空、存在、不是 POI 读不了的旧版 .xls。
+     * @return 校验通过返回 true，否则弹提示并返回 false
+     */
+    private boolean checkExcelFiles(List<File> files) {
+        if (files.isEmpty()) {
+            warn("请选择 Excel / CSV 文件");
+            return false;
+        }
+        for (File f : files) {
+            if (!f.exists()) {
+                warn("文件不存在: " + f.getAbsolutePath());
+                return false;
+            }
+            if (f.getName().toLowerCase().endsWith(".xls")) {
+                warn("不支持旧版 .xls，请另存为 .xlsx 或 .csv 后再导入: " + f.getName());
+                return false;
+            }
+        }
+        return true;
     }
 
     // -------------------- 执行逻辑 --------------------
@@ -1272,21 +1338,13 @@ public class DataSyncDialog extends BaseDialog {
             warn("请选择目标 Oracle 数据源");
             return;
         }
-        String excel = tfExcel1.getText().trim();
-        if (excel.isEmpty()) {
-            warn("请选择 Excel 文件");
-            return;
-        }
-        if (!new File(excel).exists()) {
-            warn("文件不存在: " + excel);
-            return;
-        }
-        List<String> cmd = buildCommand(
-            "com.sunzh.sync.ExcelToOracle",
-            tgt.buildUrl(), tgt.getUser(), tgt.getPassword(),
-            excel
-        );
-        launchProcess(cmd);
+        if (!checkExcelFiles(excelFiles1)) return;
+        List<String> args = new ArrayList<>();
+        args.add(tgt.buildUrl());
+        args.add(tgt.getUser());
+        args.add(tgt.getPassword());
+        for (File f : excelFiles1) args.add(f.getAbsolutePath()); // 多文件：引擎逐个独立处理
+        launchProcess(buildCommand("com.sunzh.sync.ExcelToOracle", args.toArray(new String[0])));
     }
 
     private void runE2G() {
@@ -1295,21 +1353,13 @@ public class DataSyncDialog extends BaseDialog {
             warn("请选择目标 GaussDB 数据源");
             return;
         }
-        String excel = tfExcel2.getText().trim();
-        if (excel.isEmpty()) {
-            warn("请选择 Excel 文件");
-            return;
-        }
-        if (!new File(excel).exists()) {
-            warn("文件不存在: " + excel);
-            return;
-        }
-        List<String> cmd = buildCommand(
-            "com.sunzh.sync.ExcelToGaussDB",
-            tgt.buildUrl(), tgt.getUser(), tgt.getPassword(),
-            excel
-        );
-        launchProcess(cmd);
+        if (!checkExcelFiles(excelFiles2)) return;
+        List<String> args = new ArrayList<>();
+        args.add(tgt.buildUrl());
+        args.add(tgt.getUser());
+        args.add(tgt.getPassword());
+        for (File f : excelFiles2) args.add(f.getAbsolutePath()); // 多文件：引擎逐个独立处理
+        launchProcess(buildCommand("com.sunzh.sync.ExcelToGaussDB", args.toArray(new String[0])));
     }
 
     private DataSource getSelected(JComboBox<String> cmb) {

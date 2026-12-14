@@ -12,6 +12,7 @@ import org.junit.Test;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -226,6 +227,100 @@ public class ExcelImportSmokeTest {
             Assert.assertEquals(5000, d.getCell(3).getStringCellValue().length());
             Assert.assertTrue(d.getCell(4).getStringCellValue().contains("值超长已截断到 4000"));
         }
+    }
+
+    @Test
+    public void csvGb18030WithCrlfAndQuotes() throws Exception {
+        File dir = new File(System.getProperty("java.io.tmpdir"), "csv_smoke_" + System.nanoTime());
+        Assert.assertTrue(dir.mkdirs());
+        // 模拟 Windows 中文环境导出的 CSV：GBK 编码、CRLF、引号字段里有逗号和换行
+        String csv = "schema_name,table_comment,record_count\r\n"
+                + "yxyth_common,\"系统存储异常，含逗号\",0\r\n"
+                + "yxyth_dlgyxq,\"多行\r\n注释\",507\r\n";
+        File f = new File(dir, "zh集群_ 业务表表信息明细_1209.csv");
+        Files.write(f.toPath(), csv.getBytes("GB18030"));
+
+        ExcelImportEngine.CsvTable t = ExcelImportEngine.readCsv(f);
+        Assert.assertEquals("GBK 文件要识别成 GB18030 而不是 UTF-8", "GB18030", t.charsetName());
+        Assert.assertEquals(',', t.delimiter());
+        Assert.assertEquals(3, t.columnCount());
+        Assert.assertEquals("表头 + 2 行数据", 3, t.rowCount());
+        Assert.assertEquals("schema_name", t.rowAt(0)[0]);
+        Assert.assertNull("CSV 整个文件一张表，不拼表名后缀", t.tableSuffix(0));
+        Assert.assertEquals("引号里的逗号不能拆列", "系统存储异常，含逗号", t.rowAt(1)[1]);
+        Assert.assertEquals("引号里的换行要保留并归一化成 \\n", "多行\n注释", t.rowAt(2)[1]);
+        Assert.assertEquals("引号内换行不能多算一行", 3, t.rowCount());
+
+        // 表名直接用文件前缀，不带 _1
+        Assert.assertEquals("zhjiqun_yewubiaobiaoxinximingxi_1209",
+                ExcelImportEngine.buildTableName(ExcelImportEngine.GAUSSDB, ExcelImportEngine.sourcePrefix(f),
+                        t.tableSuffix(0), new HashSet<>()));
+        // Oracle 下同样是一张表、不带后缀（但它限 30 字符，长前缀会被截断）
+        String oraName = ExcelImportEngine.buildTableName(ExcelImportEngine.ORACLE,
+                ExcelImportEngine.sourcePrefix(f), t.tableSuffix(0), new HashSet<>());
+        Assert.assertEquals("ZHJIQUN_YEWUBIAOBIAOXINXIMINGX", oraName);
+        Assert.assertTrue("Oracle 表名不能超 30: " + oraName, oraName.length() <= 30);
+    }
+
+    @Test
+    public void csvUtf8BomAndTabDelimited() throws Exception {
+        File dir = new File(System.getProperty("java.io.tmpdir"), "csv_utf8_" + System.nanoTime());
+        Assert.assertTrue(dir.mkdirs());
+        String csv = "\uFEFF姓名\t备注\r\n张三\t中文\r\n";
+        File f = new File(dir, "导出_2024.tsv");
+        Files.write(f.toPath(), csv.getBytes(StandardCharsets.UTF_8));
+
+        ExcelImportEngine.CsvTable t = ExcelImportEngine.readCsv(f);
+        Assert.assertEquals("UTF-8", t.charsetName());
+        Assert.assertEquals('\t', t.delimiter());
+        Assert.assertEquals("BOM 必须从第一个表头里去掉", "姓名", t.rowAt(0)[0]);
+        Assert.assertEquals(2, t.columnCount());
+        Assert.assertEquals(2, t.rowCount());
+    }
+
+    @Test
+    public void csvSemicolonAndStrayQuote() throws Exception {
+        Assert.assertEquals(';', ExcelImportEngine.detectDelimiter("a;b;c\nd;e;f"));
+        // 没转义的引号不该把后面的内容当引号块吞掉
+        List<String[]> rows = ExcelImportEngine.parseCsv("a\"b,c\r\n", ',');
+        Assert.assertEquals(1, rows.size());
+        Assert.assertEquals("a\"b", rows.get(0)[0]);
+        Assert.assertEquals("c", rows.get(0)[1]);
+
+        // 空文件：0 行，不炸
+        File dir = new File(System.getProperty("java.io.tmpdir"), "csv_empty_" + System.nanoTime());
+        Assert.assertTrue(dir.mkdirs());
+        File empty = new File(dir, "empty.csv");
+        Files.write(empty.toPath(), new byte[0]);
+        ExcelImportEngine.CsvTable t = ExcelImportEngine.readCsv(empty);
+        Assert.assertEquals(0, t.rowCount());
+        Assert.assertEquals(0, t.columnCount());
+    }
+
+    @Test
+    public void csvLeadingBlankLinesKeepSourceRowNumbers() throws Exception {
+        File dir = new File(System.getProperty("java.io.tmpdir"), "csv_blank_" + System.nanoTime());
+        Assert.assertTrue(dir.mkdirs());
+        String csv = "\r\n\r\nschema_name,table_name\r\nyxyth_common,t1\r\n";
+        File f = new File(dir, "blank.csv");
+        Files.write(f.toPath(), csv.getBytes(StandardCharsets.UTF_8));
+
+        ExcelImportEngine.CsvTable t = ExcelImportEngine.readCsv(f);
+        Assert.assertEquals("开头空行不算数据", 2, t.rowCount());
+        Assert.assertEquals("表头在文件第 3 行", 3, t.sourceRowNumber(0));
+        Assert.assertEquals("异常记录里的行号要和文件对得上", 4, t.sourceRowNumber(1));
+        Assert.assertEquals("schema_name", t.rowAt(0)[0]);
+    }
+
+    @Test
+    public void runManySkipsMissingFilesWithoutConnecting() {
+        // 文件不存在时在连库之前就判失败：不抛异常，继续处理下一个文件，最终返回 1
+        int code = ExcelImportEngine.runMany(ExcelImportEngine.GAUSSDB,
+                "jdbc:gaussdb://127.0.0.1:1/nope", "u", "p",
+                "/tmp/no_such_a.csv", "/tmp/no_such_b.xlsx");
+        Assert.assertEquals(1, code);
+        Assert.assertEquals("没有文件直接判失败", 1,
+                ExcelImportEngine.runMany(ExcelImportEngine.GAUSSDB, "jdbc:gaussdb://127.0.0.1:1/nope", "u", "p"));
     }
 
     @Test
